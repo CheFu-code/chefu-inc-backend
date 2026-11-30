@@ -34,7 +34,8 @@
     "lint": "eslint \"src/**/*.ts\"",
     "smoke": "node scripts/smoke-routes.mjs",
     "typecheck": "tsc --noEmit",
-    "seed:products": "tsx --env-file=.env scripts/seed-products.ts"
+    "seed:products": "tsx --env-file=.env scripts/seed-products.ts",
+    "test:recaptcha": "node --import tsx --test src/modules/auth/recaptcha.spec.ts src/modules/auth/recaptcha-http.spec.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",

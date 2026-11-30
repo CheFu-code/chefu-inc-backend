@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { AuthSecurityRoutes } from './auth-security.routes';
 
-test('TOTP enrollment start sends the required provider enrollment info', async t => {
+void test('TOTP enrollment start sends the required provider enrollment info', async t => {
   const controller: any = Object.create(AuthSecurityRoutes.prototype);
   const reauthToken = 'reauth-token-that-is-long-enough-for-the-route';
   let requestBody: unknown;
@@ -33,7 +33,7 @@ test('TOTP enrollment start sends the required provider enrollment info', async 
     },
   });
 
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
     requestBody = JSON.parse(String(options?.body));
     return new Response(JSON.stringify({
       totpSessionInfo: {
