@@ -2,12 +2,14 @@ import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, U
 import { Request, Response } from 'express';
 import { RuntimeLimitService } from '../../common/runtime-limit.service';
 import { AuthenticatedUser } from '../auth/authenticated-user';
+import { MAX_PLUS_UPLOAD_BYTES } from './cloudence-upload-limits';
 
 /** Run after authentication and before Multer reads the multipart body. */
 @Injectable()
 export class CloudenceUploadGuard implements CanActivate {
   private readonly activeUsers = new Map<string, number>();
   private activeUploads = 0;
+  private reservedBytes = 0;
   constructor(private readonly runtimeLimits: RuntimeLimitService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -16,17 +18,21 @@ export class CloudenceUploadGuard implements CanActivate {
     if (!request.user) throw new UnauthorizedException('Authentication required.');
     const response = http.getResponse<Response>();
     const uid = request.user.uid;
-    if ((this.activeUsers.get(uid) || 0) >= 3 || this.activeUploads >= 6) {
+    const declared = Number(request.headers?.['content-length']);
+    const reservation = 2 * (Number.isFinite(declared) && declared > 0 ? Math.min(declared, MAX_PLUS_UPLOAD_BYTES + 65536) : MAX_PLUS_UPLOAD_BYTES + 65536);
+    if ((this.activeUsers.get(uid) || 0) >= 3 || this.activeUploads >= 6 || this.reservedBytes + reservation > 512 * 1024 ** 2) {
       response.setHeader('Retry-After', '1');
       throw new HttpException('Uploads are busy. Please wait before uploading more files.', HttpStatus.TOO_MANY_REQUESTS);
     }
     this.activeUsers.set(uid, (this.activeUsers.get(uid) || 0) + 1);
     this.activeUploads++;
+    this.reservedBytes += reservation;
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
       this.activeUploads--;
+      this.reservedBytes = Math.max(0, this.reservedBytes - reservation);
       const remaining = (this.activeUsers.get(uid) || 1) - 1;
       if (remaining) this.activeUsers.set(uid, remaining); else this.activeUsers.delete(uid);
     };

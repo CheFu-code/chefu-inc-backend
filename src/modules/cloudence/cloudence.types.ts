@@ -29,6 +29,11 @@ export type CloudenceFileDocument = {
   isDeleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
+  retained?: boolean;
+  purgeAfter?: string;
+  isPurging?: boolean;
+  versionParentId?: string;
+  versions?: string[];
   sha256?: string;
   shareExpiresAt?: string;
   shareExpiresAtByUser?: Record<string, string | null>;

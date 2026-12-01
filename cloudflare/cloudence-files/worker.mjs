@@ -47,6 +47,7 @@ export async function serveFile(request, env, fetchBackend = fetch) {
     }
     const grantUrl = new URL(`/cloudence/files/${match[1]}/delivery`, backend);
     if (url.searchParams.get('preview') === '1') grantUrl.searchParams.set('preview', '1');
+    if (url.searchParams.has('version')) grantUrl.searchParams.set('version', url.searchParams.get('version'));
     const authHeaders = new Headers({ 'X-Cloudence-Delivery-Secret': env.DELIVERY_SECRET });
     if (auth) authHeaders.set('Authorization', auth);
     if (cookie) authHeaders.set('Cookie', cookie);

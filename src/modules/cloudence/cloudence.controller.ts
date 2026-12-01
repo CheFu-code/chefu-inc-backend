@@ -16,7 +16,8 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { memoryStorage } from 'multer';
+import { readFile } from 'node:fs/promises';
+import { cloudenceUploadStorage, CloudenceUploadTempCleanup } from './cloudence-upload-temp';
 import { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedUser } from '../auth/authenticated-user';
@@ -27,7 +28,7 @@ import { UpdateCloudenceFileInput } from './cloudence.types';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { CloudenceUploadGuard } from './cloudence-upload.guard';
-import { MAX_PRO_UPLOAD_BYTES } from './cloudence-upload-limits';
+import { MAX_PLUS_UPLOAD_BYTES } from './cloudence-upload-limits';
 
 type RequestWithUser = Request & { user?: AuthenticatedUser };
 
@@ -42,23 +43,25 @@ export class CloudenceController {
   @Post()
   @UseGuards(CloudenceUploadGuard)
   @UseInterceptors(
+    CloudenceUploadTempCleanup,
     FileInterceptor('file', {
-      storage: memoryStorage(),
-      // Multer flags files at its boundary; one byte of headroom allows exactly 100 MB.
-      limits: { fileSize: MAX_PRO_UPLOAD_BYTES + 1 },
+      storage: cloudenceUploadStorage,
+      limits: { fileSize: MAX_PLUS_UPLOAD_BYTES + 1, fields: 4, fieldSize: 2048, files: 1 },
     }),
   )
-  upload(
+  async upload(
     @Req() request: RequestWithUser,
     @UploadedFile() file: Express.Multer.File,
     @Body('name') nameOverride?: string,
     @Body('folderId') folderId?: string,
+    @Body('versionOf') versionOf?: string,
   ) {
-    if (!file?.buffer || file.buffer.length === 0) {
+    if (!file || (!file.buffer?.length && !file.size)) {
       throw new BadRequestException('No file received. Send a multipart/form-data request with a "file" field.');
     }
     const name = nameOverride || file.originalname || 'unnamed';
-    return this.cloudence.upload(this.requireUser(request), file.buffer, name, file.mimetype, folderId);
+    const buffer = file.buffer ?? await readFile(file.path);
+    return this.cloudence.upload(this.requireUser(request), buffer, name, file.mimetype, folderId, versionOf);
   }
 
   @Get()
@@ -135,12 +138,13 @@ export class CloudenceController {
     @Param('id') id: string,
     @Query('json') json?: string,
     @Res() res?: Response,
+    @Query('version') versionId?: string,
   ) {
     if (json === 'true') {
-      const result = await this.cloudence.getDownloadUrl(this.requireUser(request), id);
+      const result = await this.cloudence.getDownloadUrl(this.requireUser(request), id, versionId);
       return res?.json(result);
     }
-    return this.content(request, id, '1', undefined, res!);
+    return this.content(request, id, '1', undefined, res!, versionId);
   }
 
   @Get(':id/content')
@@ -150,6 +154,7 @@ export class CloudenceController {
     @Query('download') download: string | undefined,
     @Query('preview') preview: string | undefined,
     @Res() response: Response,
+    @Query('version') versionId?: string,
   ) {
     response.setHeader('Cache-Control', 'private, no-store, max-age=0');
     response.vary('Cookie, Authorization');
@@ -160,7 +165,7 @@ export class CloudenceController {
     response.once('close', abort);
     try {
       const { file, upstream } = await this.cloudence.openContent(this.requireUser(request), id, {
-        range: request.headers.range, preview: preview === '1', signal: controller.signal,
+        range: request.headers.range, preview: preview === '1', signal: controller.signal, versionId,
       });
       response.status(upstream.status);
       for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
@@ -189,7 +194,7 @@ export class CloudenceController {
     response.vary('Cookie, Authorization');
     const secret = request.headers['x-cloudence-delivery-secret'];
     assertDeliveryWorker(typeof secret === 'string' ? secret : undefined);
-    return this.cloudence.getDeliveryGrant(this.requireUser(request), id, request.query.preview === '1')
+    return this.cloudence.getDeliveryGrant(this.requireUser(request), id, request.query.preview === '1', typeof request.query.version === 'string' ? request.query.version : undefined)
       .then((grant) => response.json(grant));
   }
 

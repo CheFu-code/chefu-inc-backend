@@ -20,6 +20,9 @@ import sanitizeHtml from "sanitize-html";
 import { CloudinaryStorageService } from "../../common/cloudinary-storage.service";
 import { storeCloudenceUpload } from './cloudence-upload-storage';
 import { edgeContentUrl } from './cloudence-delivery';
+import { readCloudenceQuota } from './cloudence-quota';
+import { assertVersionOwner, writeVersion } from './cloudence-versions';
+import { CloudenceRetentionService } from './cloudence-retention.service';
 import { CloudflareR2StorageService } from "../../common/cloudflare-r2-storage.service";
 import { assertCloudinaryConfigured } from "../../common/env";
 import { RuntimeLimitService } from "../../common/runtime-limit.service";
@@ -86,7 +89,7 @@ export class CloudenceService {
     this.quotaCache.set(userId, { data, expiresAt: Date.now() + ttlMs });
   }
 
-  private invalidateQuotaCache(userId: string) {
+  invalidateQuotaCache(userId: string) {
     this.quotaCache.delete(userId);
   }
 
@@ -100,6 +103,7 @@ export class CloudenceService {
     @Optional() private readonly notifications?: CloudenceNotificationsService,
     @Optional() private readonly cloudflareR2Storage?: CloudflareR2StorageService,
     @Optional() private readonly billing?: CloudenceBillingService,
+    @Optional() private readonly retention?: CloudenceRetentionService,
   ) {}
 
   /**
@@ -113,6 +117,7 @@ export class CloudenceService {
     rawName: string,
     rawContentType: string,
     folderId?: string,
+    versionOf?: string,
   ) {
     if (process.env.CLOUDENCE_UPLOAD_STORAGE === 'cloudinary') assertCloudinaryConfigured();
 
@@ -158,6 +163,13 @@ export class CloudenceService {
     // Compute cryptographic SHA-256 integrity checksum
     const sha256 = createHash("sha256").update(buffer).digest("hex");
     const extension = this.extension(name);
+    if (versionOf) {
+      if (entitlement.plan !== '100gb') throw new ForbiddenException('Version history requires Pro Plus.');
+      if (folderId) throw new BadRequestException('Versions keep the original file location.');
+      const original = (await this.firebaseAdmin.db().collection(COLLECTION).doc(versionOf).get()).data() as CloudenceFileDocument | undefined;
+      assertVersionOwner(original, user.uid);
+      if (original.extension !== extension || original.type !== type) throw new BadRequestException('Choose a file with the same format as the original.');
+    }
     const folderSettings = folderId ? await this.folders.read(user) : undefined;
     if (folderId) {
       this.folders.validateDestination(
@@ -167,7 +179,7 @@ export class CloudenceService {
       );
     }
 
-    const [duplicate] = await findOwnedDuplicatesByHash(
+    const [duplicate] = versionOf ? [] : await findOwnedDuplicatesByHash(
       this.firebaseAdmin.db(),
       user.uid,
       sha256,
@@ -200,7 +212,7 @@ export class CloudenceService {
       });
 
     const now = new Date().toISOString();
-    const id = `cloudence_${randomUUID()}`;
+    const id = versionOf || `cloudence_${randomUUID()}`;
     const [ownerDetails] = await this.withOwnerProfiles([
       {
         ownerId: user.uid,
@@ -229,7 +241,7 @@ export class CloudenceService {
       isDeleted: false,
       sha256,
     };
-    const document: CloudenceFileDocument = partialDoc;
+    let document: CloudenceFileDocument = partialDoc;
 
     const db = this.firebaseAdmin.db();
     try {
@@ -257,14 +269,17 @@ export class CloudenceService {
             latestDate:
               now > quota[type].latestDate ? now : quota[type].latestDate,
           };
-          if (folderId)
+          if (versionOf) {
+            if (transactionEntitlement.plan !== '100gb') throw new ForbiddenException('Version history requires Pro Plus.');
+            document = await writeVersion(db, transaction, user.uid, document);
+          } else if (folderId)
             await this.folders.placeUpload(
               transaction,
               user,
               document,
               folderId,
             );
-          transaction.set(db.collection(COLLECTION).doc(id), document);
+          if (!versionOf) transaction.set(db.collection(COLLECTION).doc(id), document);
           transaction.set(db.collection(QUOTA_COLLECTION).doc(user.uid), {
             ...quota,
             updatedAt: now,
@@ -787,6 +802,11 @@ export class CloudenceService {
   }
 
   async remove(user: AuthenticatedUser, id: string) {
+    if (this.retention) {
+      const result = await this.retention.trash(user, id);
+      this.invalidateQuotaCache(user.uid);
+      return result;
+    }
     const ref = this.firebaseAdmin.db().collection(COLLECTION).doc(id);
     const file = await this.firebaseAdmin
       .db()
@@ -894,68 +914,10 @@ export class CloudenceService {
     userId: string,
     initialize = false,
   ): Promise<StorageQuota> {
-    const db = this.firebaseAdmin.db();
-    const snapshot = await transaction.get(
-      db.collection(QUOTA_COLLECTION).doc(userId),
-    );
-    const data = snapshot.data();
-    const types: CloudenceFileType[] = [
-      "image",
-      "document",
-      "video",
-      "audio",
-      "other",
-    ];
-    if (
-      data &&
-      Number.isFinite(data.used) &&
-      data.used >= 0 &&
-      types.every(
-        (type) => Number.isFinite(data[type]?.size) && data[type].size >= 0,
-      )
-    ) {
-      return {
-        used: data.used,
-        ...Object.fromEntries(
-          types.map((type) => [
-            type,
-            {
-              size: data[type].size,
-              latestDate: String(data[type].latestDate || ""),
-            },
-          ]),
-        ),
-      } as StorageQuota;
-    }
-
-    // Initialize legacy or missing summaries inside the same transaction as the mutation.
-    const files = await transaction.get(
-      db.collection(COLLECTION).where("ownerId", "==", userId),
-    );
-    const quota: StorageQuota = {
-      image: { size: 0, latestDate: "" },
-      document: { size: 0, latestDate: "" },
-      video: { size: 0, latestDate: "" },
-      audio: { size: 0, latestDate: "" },
-      other: { size: 0, latestDate: "" },
-      used: 0,
-    };
-    for (const file of files.docs) {
-      const value = file.data() as CloudenceFileDocument;
-      if (value.isDeleted) continue;
-      const type = types.includes(value.type) ? value.type : "other";
-      const size = Math.max(0, Number(value.size) || 0);
-      quota.used += size;
-      quota[type].size += size;
-      if (value.updatedAt > quota[type].latestDate)
-        quota[type].latestDate = value.updatedAt;
-    }
-    if (initialize)
-      transaction.set(db.collection(QUOTA_COLLECTION).doc(userId), {
-        ...quota,
-        updatedAt: new Date().toISOString(),
-      });
+    const quota = await readCloudenceQuota(this.firebaseAdmin.db(), transaction, userId);
+    if (initialize) transaction.set(this.firebaseAdmin.db().collection(QUOTA_COLLECTION).doc(userId), { ...quota, updatedAt: new Date().toISOString() });
     return quota;
+
   }
 
   private async loadQuota(userId: string): Promise<StorageQuota> {
@@ -1008,6 +970,7 @@ export class CloudenceService {
   private async readableFile(
     user: AuthenticatedUser,
     id: string,
+    versionId?: string,
   ): Promise<CloudenceFileDocument> {
     const file = (
       await this.firebaseAdmin.db().collection(COLLECTION).doc(id).get()
@@ -1031,22 +994,30 @@ export class CloudenceService {
         "This file is awaiting protected-storage migration.",
       );
     }
+    if (versionId) {
+      if (!isOwner || !file.versions?.includes(versionId) || (await this.billing?.getEntitlement(user.uid))?.plan !== '100gb') throw new ForbiddenException('Version access requires the owner and Pro Plus.');
+      const version = (await this.firebaseAdmin.db().collection(COLLECTION).doc(versionId).get()).data() as CloudenceFileDocument | undefined;
+      if (!version || version.versionParentId !== id || version.ownerId !== user.uid || version.isPurging || version.storageDeletionStatus === 'complete') throw new NotFoundException('Version was not found.');
+      return version;
+    }
     return file;
   }
 
-  async getDownloadUrl(user: AuthenticatedUser, id: string) {
-    const file = await this.readableFile(user, id);
+  async getDownloadUrl(user: AuthenticatedUser, id: string, versionId?: string) {
+    const file = await this.readableFile(user, id, versionId);
+    const url = new URL(edgeContentUrl({ ...file, id }, true) ?? this.contentUrl(id, true));
+    if (versionId) url.searchParams.set('version', versionId);
     // This is an authenticated API URL, not a bearer link to Cloudinary.
     return {
-      downloadUrl: edgeContentUrl(file, true) ?? this.contentUrl(id, true),
+      downloadUrl: url.toString(),
       name: file.name,
       sha256: file.sha256,
       size: file.size,
     };
   }
 
-  async getDeliveryGrant(user: AuthenticatedUser, id: string, preview: boolean) {
-    const file = await this.readableFile(user, id);
+  async getDeliveryGrant(user: AuthenticatedUser, id: string, preview: boolean, versionId?: string) {
+    const file = await this.readableFile(user, id, versionId);
     if (file.storageProvider !== 'r2' || !file.storageKey) throw new NotFoundException('R2 file was not found.');
     if (preview && file.type !== 'image') throw new NotFoundException('No image preview is available.');
     return { key: file.storageKey, name: file.name };
@@ -1055,9 +1026,9 @@ export class CloudenceService {
   async openContent(
     user: AuthenticatedUser,
     id: string,
-    options: { range?: string; preview?: boolean; signal?: AbortSignal } = {},
+    options: { range?: string; preview?: boolean; signal?: AbortSignal; versionId?: string } = {},
   ) {
-    const file = await this.readableFile(user, id);
+    const file = await this.readableFile(user, id, options.versionId);
     if (options.range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(options.range))
       throw new BadRequestException("Only a single byte range is supported.");
     if (file.storageProvider === "r2") {
