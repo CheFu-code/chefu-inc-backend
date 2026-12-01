@@ -46,6 +46,7 @@ import { isSharingExpiredForUser } from "./cloudence-sharing";
 import { findOwnedDuplicatesByHash } from "./cloudence-deduplication";
 import { stripImageMetadata } from "./cloudence-image-sanitizer";
 import { CloudenceBillingService } from "./cloudence-billing.service";
+import { assertCloudenceUploadSize } from "./cloudence-upload-limits";
 
 type StorageQuota = Record<
   CloudenceFileType,
@@ -128,12 +129,10 @@ export class CloudenceService {
     this.assertSafeExtension(name);
 
     let buffer: Buffer<ArrayBufferLike> = rawBuffer as Buffer<ArrayBufferLike>;
-    const { maxBytes, label } = this.getMaxBytesForType(name, contentType);
-    if (buffer.length > maxBytes) {
-      throw new BadRequestException(
-        `File size exceeds allowed limit (${label}).`,
-      );
-    }
+    const entitlement = this.billing
+      ? await this.billing.getEntitlement(user.uid)
+      : { all: MAX_STORAGE_BYTES, plan: "free" as const, expiresAt: null };
+    const { maxBytes, label } = assertCloudenceUploadSize(name, contentType, buffer.length, entitlement.plan);
 
     // Inspect file content magic bytes to detect disguised executables/scripts
     this.assertSafeBuffer(buffer, name, contentType);
@@ -183,9 +182,6 @@ export class CloudenceService {
       };
     }
 
-    const entitlement = this.billing
-      ? await this.billing.getEntitlement(user.uid)
-      : { all: MAX_STORAGE_BYTES, plan: "free" as const, expiresAt: null };
     const storageLimit = entitlement.all;
     let currentUsage = await this.getOwnedStorageBytes(user.uid);
     // A stale display cache must not reject an upload after another instance frees space.
@@ -282,6 +278,7 @@ export class CloudenceService {
             ? await this.billing.getEntitlement(user.uid, transaction)
             : { all: MAX_STORAGE_BYTES, plan: "free" as const, expiresAt: null };
           const transactionStorageLimit = transactionEntitlement.all;
+          assertCloudenceUploadSize(name, contentType, Math.max(rawBuffer.length, buffer.length), transactionEntitlement.plan);
           const quota = await this.readQuota(transaction, user.uid);
           const previousUsed = quota.used;
           if (quota.used + document.size > transactionStorageLimit) {
@@ -1681,50 +1678,4 @@ export class CloudenceService {
     return name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   }
 
-  private getMaxBytesForType(
-    name: string,
-    contentType: string,
-  ): { maxBytes: number; label: string } {
-    const ext = this.extension(name);
-    if (ext === "svg" || contentType.includes("svg")) {
-      return { maxBytes: 5 * 1024 * 1024, label: "5 MB for vector SVG files" };
-    }
-    if (
-      contentType.startsWith("text/") ||
-      [
-        "txt",
-        "json",
-        "xml",
-        "yaml",
-        "yml",
-        "md",
-        "csv",
-        "log",
-        "env",
-        "conf",
-      ].includes(ext)
-    ) {
-      return {
-        maxBytes: 10 * 1024 * 1024,
-        label: "10 MB for text and data documents",
-      };
-    }
-    if (
-      contentType.startsWith("image/") ||
-      ["jpg", "jpeg", "png", "webp", "gif"].includes(ext)
-    ) {
-      return { maxBytes: 20 * 1024 * 1024, label: "20 MB for image files" };
-    }
-    if (
-      contentType.includes("pdf") ||
-      ext === "pdf" ||
-      ["docx", "xlsx", "pptx", "doc", "xls", "ppt"].includes(ext)
-    ) {
-      return {
-        maxBytes: 25 * 1024 * 1024,
-        label: "25 MB for PDF and office documents",
-      };
-    }
-    return { maxBytes: 50 * 1024 * 1024, label: "50 MB for media files" };
-  }
 }

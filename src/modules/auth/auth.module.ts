@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { TrustedDeviceService } from './trusted-device.service';
 import { RecaptchaGuard } from './recaptcha.guard';
 import { RecaptchaService } from './recaptcha.service';
 import { AuthController } from './auth.controller';
@@ -22,6 +23,7 @@ import { ShopYethuSessionController } from './shopyethu-session.controller';
   imports: [AppsModule, forwardRef(() => EmailModule)],
   controllers: [AuthController, OAuthController, OAuthDiscoveryController, PasskeyController, ShopYethuSessionController],
   providers: [
+    TrustedDeviceService,
     RecaptchaGuard,
     RecaptchaService,
     ShopYethuAdminGuard,

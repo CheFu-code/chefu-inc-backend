@@ -1,12 +1,15 @@
-import { BadGatewayException, BadRequestException, Body, Headers, HttpCode, HttpException, InternalServerErrorException, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { BadGatewayException,BadRequestException,Body,Headers,HttpCode,HttpException,InternalServerErrorException,Post,Req,Res,UnauthorizedException } from '@nestjs/common';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
-import { Request, Response } from 'express';
+import { Request,Response } from 'express';
 import isEmail from 'validator/lib/isEmail';
 import { hashForAudit } from '../../common/security-audit';
 import { CHEFU_APP_HEADER } from '../apps/app-registry';
 import { authStage } from './auth-performance';
-import { findPasswordBreachCount, getPasswordBreachRange } from './password-breach';
 import { AuthSessionCreationRoutes } from './auth-session-creation.routes';
+import { trustedPasswordIdentity } from './trusted-password';
+import { TrustedDeviceService } from './trusted-device.service';
+import { requestDeviceToken } from './trusted-device-token';
+import { findPasswordBreachCount,getPasswordBreachRange } from './password-breach';
 
 export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoutes {
     @Post('login')
@@ -22,6 +25,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
         body: { email?: string; password?: string },
         request: Request,
         includeCustomToken: boolean,
+        browserResponse?: Response,
     ) {
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '').trim();
@@ -69,6 +73,11 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                 errorBody.mfaPendingCredential ||
                 upstreamError === 'MFA_REQUIRED'
             ) {
+                if (!includeCustomToken && browserResponse && errorBody.mfaPendingCredential) {
+                    const trusted = await trustedPasswordIdentity(this.firebaseAdmin, email, request, browserResponse,
+                        token => this.exchangeCustomTokenForIdToken(token));
+                    if (trusted) return trusted;
+                }
                 if (errorBody.localId) {
                     void this.inspectPasswordForBreach(email, password);
                 }
@@ -124,6 +133,11 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                 : null;
             const requiresMfa = Boolean(payload?.mfaPendingCredential);
             if (requiresMfa || upstreamErrorCode === 'MFA_REQUIRED') {
+                if (!includeCustomToken && browserResponse && payload?.mfaPendingCredential) {
+                    const trusted = await trustedPasswordIdentity(this.firebaseAdmin, email, request, browserResponse,
+                        token => this.exchangeCustomTokenForIdToken(token));
+                    if (trusted) return trusted;
+                }
                 if (payload?.localId || payload?.local_id) {
                     void this.inspectPasswordForBreach(email, password);
                 }
@@ -168,6 +182,13 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
             throw new BadGatewayException(
                 'The authentication service returned an unexpected response. Please try again later.',
             );
+        }
+        if (browserResponse && !includeCustomToken && requestDeviceToken(request)) {
+            try {
+                await new TrustedDeviceService(this.firebaseAdmin).verify(uid, request, browserResponse);
+            } catch {
+                // Primary authentication succeeded; unavailable trust is treated as untrusted.
+            }
         }
         const customToken = includeCustomToken
             ? await this.firebaseAdmin.auth().createCustomToken(uid, {
@@ -259,7 +280,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
         // Browser sessions consume the ID token directly. Keep custom-token minting
         // only for legacy /login clients that actually consume that response field.
         const authResult = await authStage(response, 'password', () =>
-            this.authenticatePassword(body, request, false),
+            this.authenticatePassword(body, request, false, response),
         );
         return this.createSession(
             `Bearer ${authResult.idToken}`,

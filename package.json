@@ -35,7 +35,9 @@
     "smoke": "node scripts/smoke-routes.mjs",
     "typecheck": "tsc --noEmit",
     "seed:products": "tsx --env-file=.env scripts/seed-products.ts",
-    "test:recaptcha": "node --import tsx --test src/modules/auth/recaptcha.spec.ts src/modules/auth/recaptcha-http.spec.ts"
+    "test:recaptcha": "node --import tsx --test src/modules/auth/recaptcha.spec.ts src/modules/auth/recaptcha-http.spec.ts",
+    "test:trusted-browser": "node --import tsx --test src/modules/auth/trusted-device.spec.ts src/modules/auth/trusted-device-activity.spec.ts src/modules/auth/trusted-device-service.spec.ts src/modules/auth/trusted-password.spec.ts",
+    "test:upload-limits": "node --import tsx --test src/modules/cloudence/cloudence-upload-limits.spec.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",

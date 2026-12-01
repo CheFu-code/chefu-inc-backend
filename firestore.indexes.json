@@ -187,6 +187,9 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "auth_trusted_devices", "fieldPath": "expiresAt", "ttl": true, "indexes": [
+      { "order": "ASCENDING", "queryScope": "COLLECTION" }
+    ] },
     { "collectionGroup": "liftwiseActivityMonths", "fieldPath": "startedAt", "indexes": [] },
     { "collectionGroup": "sessions", "fieldPath": "sets", "indexes": [] },
     { "collectionGroup": "sessions", "fieldPath": "exercises", "indexes": [] },

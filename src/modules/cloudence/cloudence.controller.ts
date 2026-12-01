@@ -25,6 +25,7 @@ import { UpdateCloudenceFileInput } from './cloudence.types';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { CloudenceUploadGuard } from './cloudence-upload.guard';
+import { MAX_PRO_UPLOAD_BYTES } from './cloudence-upload-limits';
 
 type RequestWithUser = Request & { user?: AuthenticatedUser };
 
@@ -38,7 +39,8 @@ export class CloudenceController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: 55 * 1024 * 1024 }, // 55 MB hard cap (service enforces per-type limits)
+      // Multer flags files at its boundary; one byte of headroom allows exactly 100 MB.
+      limits: { fileSize: MAX_PRO_UPLOAD_BYTES + 1 },
     }),
   )
   upload(

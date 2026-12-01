@@ -1,15 +1,15 @@
-import { ForbiddenException, Headers, HttpException, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
-import { Request, Response } from 'express';
-import { auditRequestContext, hashForAudit } from '../../common/security-audit';
+import { ForbiddenException,Headers,HttpException,Post,Req,Res,UnauthorizedException } from '@nestjs/common';
+import { Request,Response } from 'express';
+import { auditRequestContext,hashForAudit } from '../../common/security-audit';
 import { CHEFU_APP_HEADER } from '../apps/app-registry';
+import { AuthAccountRoutes } from './auth-account.routes';
 import { FirebaseDecodedToken } from './auth-controller.types';
 import { authStage } from './auth-performance';
 import { decodeJwtPayload } from './auth.controller.base';
 import { phoneContact } from './phone-contact';
 import { ADMIN_ROLE } from './roles';
 import { assessSessionRisk } from './session-risk';
-import { SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, SESSION_META_COOKIE_NAME } from './session.constants';
-import { AuthAccountRoutes } from './auth-account.routes';
+import { SESSION_COOKIE_NAME,SESSION_MAX_AGE_SECONDS,SESSION_META_COOKIE_NAME } from './session.constants';
 
 export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
     @Post('session')
@@ -137,17 +137,16 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
         let trustDeviceRequiresAuthenticator = false;
         if (
             decodedToken.email &&
-            (isSignupSession || (trustDevice && !wasTrustedDevice))
+            trustDevice && !wasTrustedDevice && !signupSession
         ) {
             const authUser = await this.firebaseAdmin.auth().getUser(decodedToken.uid);
             const mfaEnabled = (authUser.multiFactor?.enrolledFactors.length || 0) > 0;
             if (
-                !signupSession &&
                 mfaEnabled &&
-                tokenPayload?.firebase?.sign_in_second_factor !== 'totp'
+                decodedToken.firebase?.sign_in_second_factor !== 'totp'
             ) {
                 trustDeviceRequiresAuthenticator = true;
-            } else if (!signupSession && !mfaEnabled) {
+            } else if (!mfaEnabled) {
                 trustDeviceVerificationRequired = true;
                 try {
                     const sendResult = await this.issueTrustedDeviceEmailChallenge({
@@ -178,7 +177,8 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
                     uid: decodedToken.uid,
                     request,
                     response,
-                    source: isSignupSession ? 'signup' : 'explicit_choice',
+                    source: 'explicit_choice',
+                    proof: { uid: decodedToken.uid, factor: 'totp', verifiedAt: decodedToken.auth_time * 1000 },
                 });
             }
         }

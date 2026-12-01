@@ -1,0 +1,15 @@
+// Merge these matches into the deployed Firestore rules' /databases/{database}/documents block.
+// Remove overlapping wildcard grants for these collections: Firestore allow rules are additive.
+// Only the backend Admin SDK (which bypasses client rules) should access these records.
+match /auth_trusted_devices/{deviceId} {
+  allow read, write: if false;
+}
+match /auth_trusted_device_state/{uid} {
+  allow read, write: if false;
+}
+match /auth_trusted_device_challenges/{uid} {
+  allow read, write: if false;
+}
+match /auth_trusted_device_send_limits/{uid} {
+  allow read, write: if false;
+}
