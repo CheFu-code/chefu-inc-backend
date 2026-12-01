@@ -65,7 +65,7 @@ export class CloudenceService {
   private readonly quotaLoads = new Map<string, Promise<StorageQuota>>();
   private readonly ownerNames = new Map<
     string,
-    { name: string; expiresAt: number }
+    { name: string; avatar?: string; expiresAt: number }
   >();
   private getCachedQuota(userId: string): Record<string, any> | null {
     const entry = this.quotaCache.get(userId);
@@ -1398,12 +1398,15 @@ export class CloudenceService {
     const allOwners = [
       ...new Map(files.map((file) => [file.ownerId, file.owner])).entries(),
     ];
-    const cachedNames = new Map<string, string>();
+    const cachedProfiles = new Map<string, { name: string; avatar?: string }>();
     const owners = allOwners.filter(([uid, owner]) => {
       const key = `${uid}:${owner.email.trim().toLowerCase()}`;
       const cached = this.ownerNames.get(key);
       if (cached && cached.expiresAt > Date.now()) {
-        cachedNames.set(uid, cached.name);
+        cachedProfiles.set(uid, {
+          name: cached.name,
+          ...(cached.avatar ? { avatar: cached.avatar } : {}),
+        });
         return false;
       }
       this.ownerNames.delete(key);
@@ -1435,8 +1438,18 @@ export class CloudenceService {
 
     const text = (value: unknown) =>
       typeof value === "string" ? value.trim() : "";
-    const names = new Map([
-      ...cachedNames,
+    const secureAvatarUrl = (value: unknown) => {
+      const candidate = text(value);
+      if (!candidate) return undefined;
+      try {
+        const url = new URL(candidate);
+        return url.protocol === "https:" ? url.toString() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const ownerProfiles = new Map([
+      ...cachedProfiles,
       ...(await Promise.all(
         owners.map(async ([uid, owner]) => {
           const profile = profiles.get(owner.email.trim().toLowerCase()) || {};
@@ -1448,12 +1461,18 @@ export class CloudenceService {
               .join(" ") ||
             text(profile.displayName) ||
             text(profile.name);
+          let avatar =
+            secureAvatarUrl(profile.profilePicture) ??
+            secureAvatarUrl(profile.profilePictureUrl) ??
+            secureAvatarUrl(profile.avatarUrl) ??
+            secureAvatarUrl(profile.photoURL);
 
           // Older profiles may also contain the email-derived placeholder.
           if (!fullName || fullName === emailName) {
             try {
               const authUser = await this.firebaseAdmin.auth().getUser(uid);
               fullName = text(authUser.displayName) || fullName;
+              avatar ??= secureAvatarUrl(authUser.photoURL);
             } catch (error) {
               this.logger.warn(
                 `Owner auth lookup failed: ${error instanceof Error ? error.message : error}`,
@@ -1467,21 +1486,32 @@ export class CloudenceService {
               this.ownerNames.delete(this.ownerNames.keys().next().value!);
             this.ownerNames.set(`${uid}:${owner.email.trim().toLowerCase()}`, {
               name: fullName,
+              ...(avatar ? { avatar } : {}),
               expiresAt: Date.now() + 5 * 60_000,
             });
           }
           return [
             uid,
-            fullName || text(owner.fullName) || emailName || "Cloudence User",
+            {
+              name: fullName || text(owner.fullName) || emailName || "Cloudence User",
+              ...(avatar ? { avatar } : {}),
+            },
           ] as const;
         }),
       )),
     ]);
 
-    return files.map((file) => ({
-      ...file,
-      owner: { ...file.owner, fullName: names.get(file.ownerId)! },
-    }));
+    return files.map((file) => {
+      const ownerProfile = ownerProfiles.get(file.ownerId)!;
+      return {
+        ...file,
+        owner: {
+          ...file.owner,
+          fullName: ownerProfile.name,
+          ...(ownerProfile.avatar ? { avatar: ownerProfile.avatar } : {}),
+        },
+      };
+    });
   }
 
   private sanitizeFileForUser(

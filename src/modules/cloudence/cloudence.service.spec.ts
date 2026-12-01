@@ -200,12 +200,16 @@ function fixture(
 test('existing owned and shared files use their own account names without exposing shared recipients', async () => {
   const f = fixture([file('owned'), file('shared', 'owner', 'owner@example.com'), file('shared-2', 'owner', 'owner@example.com')]);
   f.records.set('users/viewer@example.com', { fullname: 'Viewer Name' });
-  f.records.set('users/owner@example.com', { fullname: '  Actual Owner  ' });
+  f.records.set('users/owner@example.com', {
+    fullname: '  Actual Owner  ',
+    profilePicture: 'https://example.com/owner.png',
+  });
   const result = await f.service.list(viewer, {});
   assert.equal(result.documents.find((item) => item.id === 'owned')?.owner.fullName, 'Viewer Name');
   for (const shared of result.documents.filter((item) => item.id.startsWith('shared'))) {
     assert.equal(shared.owner.fullName, 'Actual Owner');
     assert.equal(shared.owner.id, 'owner');
+    assert.equal(shared.owner.avatar, 'https://example.com/owner.png');
     assert.deepEqual(shared.users, []);
   }
   assert.equal(f.profileBatches.length, 1);

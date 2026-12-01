@@ -19,6 +19,7 @@ export type CloudenceFileDocument = {
     id: string;
     fullName: string;
     email: string;
+    avatar?: string;
   };
   users: string[];
   publicId: string;
@@ -73,7 +74,7 @@ export type CloudenceFileResponse = {
   /** Authenticated API content endpoint; storage URLs never leave the backend. */
   url: string;
   size: number;
-  owner: { id: string; fullName: string; email: string };
+  owner: { id: string; fullName: string; email: string; avatar?: string };
   users: string[];
   createdAt: string;
   updatedAt: string;
