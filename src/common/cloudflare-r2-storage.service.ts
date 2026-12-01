@@ -35,7 +35,7 @@ export class CloudflareR2StorageService {
     const bucket = process.env.CLOUDFLARE_R2_BUCKET?.trim();
     const accessKeyId = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID?.trim();
     const secretAccessKey = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY?.trim();
-    const service = 'Cloudflare R2 fallback storage';
+    const service = 'Cloudflare R2 storage';
     if (!accountId)
       throw ConfigurationError.fromSingle(service, 'CLOUDFLARE_R2_ACCOUNT_ID');
     if (!bucket)

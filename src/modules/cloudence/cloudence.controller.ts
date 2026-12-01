@@ -21,6 +21,8 @@ import { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedUser } from '../auth/authenticated-user';
 import { CloudenceService } from './cloudence.service';
+import { CloudenceSharedAccessService } from './cloudence-shared-access.service';
+import { assertDeliveryWorker } from './cloudence-delivery';
 import { UpdateCloudenceFileInput } from './cloudence.types';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -32,7 +34,10 @@ type RequestWithUser = Request & { user?: AuthenticatedUser };
 @Controller('cloudence/files')
 @UseGuards(AuthGuard)
 export class CloudenceController {
-  constructor(private readonly cloudence: CloudenceService) {}
+  constructor(
+    private readonly cloudence: CloudenceService,
+    private readonly sharedAccess: CloudenceSharedAccessService,
+  ) {}
 
   @Post()
   @UseGuards(CloudenceUploadGuard)
@@ -178,9 +183,24 @@ export class CloudenceController {
     } finally { response.removeListener('close', abort); }
   }
 
+  @Get(':id/delivery')
+  deliveryGrant(@Req() request: RequestWithUser, @Param('id') id: string, @Res() response: Response) {
+    response.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    response.vary('Cookie, Authorization');
+    const secret = request.headers['x-cloudence-delivery-secret'];
+    assertDeliveryWorker(typeof secret === 'string' ? secret : undefined);
+    return this.cloudence.getDeliveryGrant(this.requireUser(request), id, request.query.preview === '1')
+      .then((grant) => response.json(grant));
+  }
+
   @Delete(':id')
   remove(@Req() request: RequestWithUser, @Param('id') id: string) {
     return this.cloudence.remove(this.requireUser(request), id);
+  }
+
+  @Delete(':id/access')
+  leaveSharedFile(@Req() request: RequestWithUser, @Param('id') id: string) {
+    return this.sharedAccess.leave(this.requireUser(request), id);
   }
 
   private requireUser(request: RequestWithUser) {

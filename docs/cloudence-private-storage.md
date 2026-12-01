@@ -1,4 +1,8 @@
-Cloudence file content is delivered through `/cloudence/files/:id/content`.
+Cloudence file content uses the authenticated path `/cloudence/files/:id/content`.
+See [R2 primary storage and edge delivery](cloudence-r2-delivery.md) for deployment.
+New uploads default to private R2. Set `CLOUDENCE_R2_DELIVERY_URL` after deploying
+the private file Worker to deliver R2 bytes through Cloudflare; without it,
+the backend continues streaming content for compatibility.
 The endpoint requires the user's session cookie or bearer token, reads current
 ownership and recipient permissions, and streams content without exposing the
 storage URL. Responses use `private, no-store`. Downloads, image previews, and
@@ -6,19 +10,20 @@ byte-range requests all require authorization. Revoking access stops subsequent
 requests; it cannot erase bytes already downloaded by an authorized recipient.
 
 Set `PUBLIC_API_BASE_URL` to the deployed API origin (default:
-`https://api.chefu.co.za`). New uploads use Cloudinary's `authenticated` delivery
+`https://api.chefu.co.za`). Existing Cloudinary files require `authenticated` delivery
 type. Existing `upload` assets fail closed until migrated. Do not restore the
 old public-URL fallback or run protected images through Next's shared optimizer.
 Web middleware rejects Cloudence source URLs on `/_next/image`, including old
 public previews. Purge any previously cached file previews at the web hosting
 CDN as part of deployment if that CDN can serve them before middleware runs.
 
-When Cloudinary rejects an upload with a storage-capacity error, Cloudence
-retries that file in a private Cloudflare R2 bucket. Other Cloudinary errors do
-not trigger fallback. Configure `CLOUDFLARE_R2_ACCOUNT_ID`,
+The explicit rollback setting `CLOUDENCE_UPLOAD_STORAGE=cloudinary` retains the
+old Cloudinary-first path and falls back to R2 on storage-capacity errors only.
+The default R2 path fails closed on upload errors and never silently switches
+to Cloudinary. Configure `CLOUDFLARE_R2_ACCOUNT_ID`,
 `CLOUDFLARE_R2_BUCKET`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, and
 `CLOUDFLARE_R2_SECRET_ACCESS_KEY` as backend secrets. R2 files remain private
-and are streamed through the same authenticated Cloudence content endpoint;
+and are served through the same authenticated Cloudence content path;
 no public bucket or client-side Cloudflare credentials are used. Existing
 Cloudinary files are not moved automatically.
 Raster images are decoded and re-encoded with embedded metadata removed before

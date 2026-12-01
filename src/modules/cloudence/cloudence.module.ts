@@ -7,6 +7,7 @@ import { CloudenceController } from "./cloudence.controller";
 import { CloudenceService } from "./cloudence.service";
 import { CloudenceUploadGuard } from "./cloudence-upload.guard";
 import { CloudenceFoldersService } from "./cloudence-folders.service";
+import { CloudenceSharedAccessService } from "./cloudence-shared-access.service";
 import { CloudenceNotificationsController } from "./cloudence-notifications.controller";
 import { CloudenceNotificationsService } from "./cloudence-notifications.service";
 import { CloudenceBillingController } from "./cloudence-billing.controller";
@@ -33,6 +34,7 @@ import { StorageHealthController, StorageHealthService } from "./storage-health.
     CloudenceService,
     CloudenceUploadGuard,
     CloudenceFoldersService,
+    CloudenceSharedAccessService,
     CloudenceNotificationsService,
     CloudenceBillingService,
     GooglePlayPublisherService,

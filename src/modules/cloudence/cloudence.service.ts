@@ -17,10 +17,9 @@ import { CloudenceNotificationsService } from "./cloudence-notifications.service
 import { FieldValue, Transaction } from "firebase-admin/firestore";
 import { createHash, randomUUID } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
-import {
-  CloudinaryStorageCapacityError,
-  CloudinaryStorageService,
-} from "../../common/cloudinary-storage.service";
+import { CloudinaryStorageService } from "../../common/cloudinary-storage.service";
+import { storeCloudenceUpload } from './cloudence-upload-storage';
+import { edgeContentUrl } from './cloudence-delivery';
 import { CloudflareR2StorageService } from "../../common/cloudflare-r2-storage.service";
 import { assertCloudinaryConfigured } from "../../common/env";
 import { RuntimeLimitService } from "../../common/runtime-limit.service";
@@ -115,7 +114,7 @@ export class CloudenceService {
     rawContentType: string,
     folderId?: string,
   ) {
-    assertCloudinaryConfigured();
+    if (process.env.CLOUDENCE_UPLOAD_STORAGE === 'cloudinary') assertCloudinaryConfigured();
 
     const name = this.sanitizeFileName(String(rawName || "").trim());
     const contentType = String(
@@ -195,44 +194,10 @@ export class CloudenceService {
       );
     }
 
-    const publicId = `chefu/cloudence/${user.uid}/${randomUUID()}`;
-    let storageProvider: "cloudinary" | "r2" = "cloudinary";
-    let storageKey: string | undefined;
-    let storageUrl: string;
-    let storedPublicId: string;
-    let resourceType: string;
-    try {
-      const result = await this.cloudinaryStorage.uploadBuffer(buffer, {
-        public_id: publicId,
-        resource_type: "auto",
-        type: "authenticated",
-        overwrite: false,
-        flags: "strip_profile",
-        tags: ["chefu", "cloudence", type, user.email],
-        context: { original_name: name, content_type: contentType, sha256 },
+    const { storageProvider, storageKey, storageUrl, storedPublicId, resourceType } =
+      await storeCloudenceUpload(this.cloudflareR2Storage, this.cloudinaryStorage, {
+        uid: user.uid, email: user.email, name, type, contentType, sha256, buffer,
       });
-      storageUrl = result.secure_url;
-      storedPublicId = result.public_id;
-      resourceType = result.resource_type || "raw";
-    } catch (error) {
-      if (!(error instanceof CloudinaryStorageCapacityError)) throw error;
-      if (!this.cloudflareR2Storage) {
-        throw new ServiceUnavailableException(
-          "Cloudinary storage is full and Cloudflare R2 fallback is unavailable.",
-        );
-      }
-      storageProvider = "r2";
-      storageKey = `cloudence/${user.uid}/${randomUUID()}`;
-      await this.cloudflareR2Storage.uploadBuffer(
-        storageKey,
-        buffer,
-        contentType,
-        sha256,
-      );
-      storageUrl = "";
-      storedPublicId = "";
-      resourceType = "raw";
-    }
 
     const now = new Date().toISOString();
     const id = `cloudence_${randomUUID()}`;
@@ -1073,11 +1038,18 @@ export class CloudenceService {
     const file = await this.readableFile(user, id);
     // This is an authenticated API URL, not a bearer link to Cloudinary.
     return {
-      downloadUrl: this.contentUrl(id, true),
+      downloadUrl: edgeContentUrl(file, true) ?? this.contentUrl(id, true),
       name: file.name,
       sha256: file.sha256,
       size: file.size,
     };
+  }
+
+  async getDeliveryGrant(user: AuthenticatedUser, id: string, preview: boolean) {
+    const file = await this.readableFile(user, id);
+    if (file.storageProvider !== 'r2' || !file.storageKey) throw new NotFoundException('R2 file was not found.');
+    if (preview && file.type !== 'image') throw new NotFoundException('No image preview is available.');
+    return { key: file.storageKey, name: file.name };
   }
 
   async openContent(
@@ -1568,7 +1540,7 @@ export class CloudenceService {
       name: file.name,
       type: file.type,
       extension: file.extension,
-      url: this.contentUrl(file.id),
+      url: edgeContentUrl(file) ?? this.contentUrl(file.id),
       size: file.size,
       owner: file.owner,
       isOwner: file.ownerId === user.uid,

@@ -82,6 +82,23 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     const head = await fetch(url, { method: 'HEAD', headers: { Authorization: 'Bearer owner' } });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');
+    const previousSecret = process.env.CLOUDENCE_DELIVERY_SECRET;
+    t.after(() => {
+      if (previousSecret === undefined) delete process.env.CLOUDENCE_DELIVERY_SECRET;
+      else process.env.CLOUDENCE_DELIVERY_SECRET = previousSecret;
+    });
+    process.env.CLOUDENCE_DELIVERY_SECRET = 's'.repeat(32);
+    file.storageProvider = 'r2'; file.storageKey = 'cloudence/owner/object';
+    const grantUrl = url.replace('/content', '/delivery');
+    assert.equal((await fetch(grantUrl)).status, 401);
+    assert.equal((await fetch(grantUrl, { headers: { Authorization: 'Bearer owner' } })).status, 403);
+    const workerHeaders = { Authorization: 'Bearer owner', 'X-Cloudence-Delivery-Secret': 's'.repeat(32) };
+    const grant = await fetch(grantUrl, { headers: workerHeaders });
+    assert.equal(grant.status, 200);
+    assert.match(grant.headers.get('cache-control')!, /no-store/);
+    assert.deepEqual(await grant.json(), { key: file.storageKey, name: file.name });
+    assert.equal((await fetch(grantUrl, { headers: { ...workerHeaders, Authorization: 'Bearer friend' } })).status, 403);
+    assert.equal(upstreamRequests, 4, 'Delivery grants must not fetch storage content');
   } finally {
     await app.close();
     origin.closeAllConnections();

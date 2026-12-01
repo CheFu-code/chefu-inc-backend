@@ -268,9 +268,11 @@ function quota(used: number) {
 }
 
 async function withUploadConfig(operation: () => Promise<void>) {
-  const keys = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'];
+  const keys = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'CLOUDENCE_UPLOAD_STORAGE'];
   const previous = keys.map((key) => process.env[key]);
   keys.forEach((key) => { process.env[key] = 'test-value'; });
+  // These existing cases cover the supported Cloudinary rollback and capacity fallback.
+  process.env.CLOUDENCE_UPLOAD_STORAGE = 'cloudinary';
   try { await operation(); } finally {
     keys.forEach((key, index) => {
       if (previous[index] === undefined) delete process.env[key];

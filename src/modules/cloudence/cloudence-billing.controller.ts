@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Post,
+  Query,
   Req,
   UnauthorizedException,
   UseGuards,
@@ -21,8 +22,8 @@ export class CloudenceBillingController {
   constructor(private readonly billing: CloudenceBillingService) {}
 
   @Get('status')
-  status() {
-    return this.billing.status();
+  status(@Query('catalog') catalog?: string) {
+    return this.billing.status(catalog === '2');
   }
 
   @Post('verify')

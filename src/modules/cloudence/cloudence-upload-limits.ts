@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 const MB = 1024 * 1024;
 export const MAX_PRO_UPLOAD_BYTES = 100 * MB;
 
-export function cloudenceUploadLimit(name: string, mime: string, plan: 'free' | '50gb' = 'free') {
+export function cloudenceUploadLimit(name: string, mime: string, plan: 'free' | '50gb' | '100gb' = 'free') {
   const extension = name.includes('.') ? name.split('.').at(-1)?.toLowerCase() || '' : '';
   const contentType = mime.toLowerCase();
   let megabytes = 50;
@@ -17,11 +17,11 @@ export function cloudenceUploadLimit(name: string, mime: string, plan: 'free' | 
   } else if (contentType.includes('pdf') || ['pdf', 'docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt'].includes(extension)) {
     megabytes = 25; category = 'PDF and office documents';
   }
-  if (plan === '50gb') megabytes *= 2;
+  if (plan === '50gb' || plan === '100gb') megabytes *= 2;
   return { maxBytes: megabytes * MB, label: `${megabytes} MB for ${category}` };
 }
 
-export function assertCloudenceUploadSize(name: string, mime: string, bytes: number, plan: 'free' | '50gb') {
+export function assertCloudenceUploadSize(name: string, mime: string, bytes: number, plan: 'free' | '50gb' | '100gb') {
   const limit = cloudenceUploadLimit(name, mime, plan);
   if (bytes > limit.maxBytes) throw new BadRequestException(`File size exceeds allowed limit (${limit.label}).`);
   return limit;

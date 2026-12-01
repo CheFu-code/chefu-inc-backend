@@ -161,6 +161,22 @@ export function validateCloudflareR2Env(
   ]) {
     if (!hasEnv(name, env)) missing.push({ name, description });
   }
+  const provider = getEnv('CLOUDENCE_UPLOAD_STORAGE', env);
+  if (provider && !['r2', 'cloudinary'].includes(provider)) {
+    missing.push({ name: 'CLOUDENCE_UPLOAD_STORAGE', description: 'Must be r2 or cloudinary' });
+  }
+  const deliveryUrl = getEnv('CLOUDENCE_R2_DELIVERY_URL', env);
+  if (deliveryUrl) {
+    try {
+      const url = new URL(deliveryUrl);
+      if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('origin');
+    } catch {
+      missing.push({ name: 'CLOUDENCE_R2_DELIVERY_URL', description: 'Must be an HTTPS origin without credentials, path or query' });
+    }
+    if ((getEnv('CLOUDENCE_DELIVERY_SECRET', env) || '').length < 32) {
+      missing.push({ name: 'CLOUDENCE_DELIVERY_SECRET', description: 'Must match the Worker secret and contain at least 32 characters' });
+    }
+  }
   return { service: 'Cloudflare R2 Storage', missing };
 }
 

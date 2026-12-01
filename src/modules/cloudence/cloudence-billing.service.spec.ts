@@ -5,6 +5,7 @@ import { CloudenceBillingService } from './cloudence-billing.service';
 import {
   MAX_STORAGE_BYTES,
   MAX_SUBSCRIBED_STORAGE_BYTES,
+  MAX_PLUS_STORAGE_BYTES,
   SUBSCRIPTION_COLLECTION,
   SUBSCRIPTION_TOKEN_COLLECTION,
 } from './cloudence.constants';
@@ -105,6 +106,49 @@ function activeSubscription(
     lineItems: [{ productId, expiryTime }],
   };
 }
+
+void test('Pro Plus grants a verified 100 GB quota', async () => {
+  const f = fixture();
+  const product = GOOGLE_PLAY_PRODUCT_IDS[1];
+  f.purchases.set('plus-token', activeSubscription(product));
+  const entitlement = await f.service.verifyPurchase('user-1', product, 'plus-token');
+  assert.equal(entitlement.plan, '100gb');
+  assert.equal(entitlement.all, MAX_PLUS_STORAGE_BYTES);
+  assert.equal(entitlement.productId, product);
+});
+
+void test('the highest active tier wins without stacking, regardless of expiration order', async () => {
+  const f = fixture();
+  const [pro, plus] = GOOGLE_PLAY_PRODUCT_IDS;
+  f.purchases.set('plus-token', activeSubscription(plus));
+  await f.service.verifyPurchase('user-1', plus, 'plus-token');
+  f.purchases.set('pro-token', activeSubscription(pro, new Date(Date.now() + 7 * 86_400_000).toISOString()));
+  const entitlement = await f.service.verifyPurchase('user-1', pro, 'pro-token');
+  assert.equal(entitlement.plan, '100gb');
+  assert.equal(entitlement.all, MAX_PLUS_STORAGE_BYTES);
+  await f.service.handleNotification('plus-token', true);
+  assert.equal((await f.service.getEntitlement('user-1')).plan, '50gb');
+});
+
+void test('linked tier changes retire the old entitlement and reject old-token restores and notifications', async () => {
+  const f = fixture();
+  const [pro, plus] = GOOGLE_PLAY_PRODUCT_IDS;
+  f.purchases.set('pro-token', activeSubscription(pro));
+  await f.service.verifyPurchase('user-1', pro, 'pro-token');
+  f.purchases.set('plus-token', { ...activeSubscription(plus), linkedPurchaseToken: 'pro-token' });
+  assert.equal((await f.service.verifyPurchase('user-1', plus, 'plus-token')).plan, '100gb');
+  f.purchases.set('downgrade-token', { ...activeSubscription(pro), linkedPurchaseToken: 'plus-token' });
+  assert.equal((await f.service.verifyPurchase('user-1', pro, 'downgrade-token')).plan, '50gb');
+  await assert.rejects(f.service.verifyPurchase('user-1', plus, 'plus-token'), /replaced/);
+  assert.deepEqual(await f.service.handleNotification('plus-token'), { processed: true, stale: true });
+  assert.equal((await f.service.getEntitlement('user-1')).all, MAX_SUBSCRIBED_STORAGE_BYTES);
+});
+
+void test('new catalogs advertise both plans while existing clients retain their supported catalog', () => {
+  const f = fixture();
+  assert.deepEqual(f.service.status().productIds, [GOOGLE_PLAY_PRODUCT_IDS[0]]);
+  assert.deepEqual(f.service.status(true).productIds, GOOGLE_PLAY_PRODUCT_IDS);
+});
 
 void test('verifies active Play purchase and persists only a token hash', async () => {
   const f = fixture();

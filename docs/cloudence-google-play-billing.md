@@ -1,22 +1,43 @@
 # Cloudence Google Play subscriptions
 
-Cloudence supports Android monthly subscriptions for **50 GiB total storage**
-(not an additional 50 GiB), priced at **R69.99/month** in Google Play. The
+Cloudence supports these Android monthly subscriptions (total storage, not additive):
+
+| Plan | Product ID | Total storage | Target South African price |
+| --- | --- | --- | --- |
+| Pro | `cloudence_pro_monthly` | 50 GiB | R39.99/month |
+| Pro Plus | `cloudence_pro_plus_monthly` | 100 GiB | R79.99/month |
+
+Both paid tiers have the same file-type upload limits, up to 100 MiB per file. The
 backend remains authoritative: the app sends a purchase token, the backend
 checks it with the Android Publisher API, and only then records the entitlement.
-Cloudence Pro grants this quota without stacking. Purchase requests include a
+The highest active tier grants its quota without stacking. Purchase requests include a
 one-way hash of the signed-in Cloudence
 account, which the backend requires to match Google's verified purchase record.
 
 ## Google Play Console
 
-Use this subscription product for package `za.co.chefu.cloudence`:
+Use these subscription products for package `za.co.chefu.cloudence`:
 
 - `cloudence_pro_monthly`
+- `cloudence_pro_plus_monthly`
 
-Configure it with a monthly base plan at ZAR 69.99.
+Configure a monthly auto-renewing base plan for each, at ZAR 39.99 and ZAR 79.99 respectively.
 The app displays the localized price returned by Google
 Play; the Play Console price is authoritative.
+
+The mobile screen shows Free, Pro, or Pro Plus as the current plan based on the
+backend entitlement. A product absent from the Play catalog remains visible as
+unavailable, without a purchase button or an invented price. Create and activate
+Pro Plus in Play Console before testing its checkout.
+
+Plan changes use the existing owned purchase token and product-level replacement
+with time proration, so Google Play handles billing adjustments. The backend
+verifies the linked purchase and retires the old entitlement/token; late
+notifications and restoring replaced tokens cannot reactivate the previous tier.
+Downgrading does not delete existing files. Uploads stop if usage exceeds the new
+quota. Existing clients receive the original catalog from the status endpoint;
+updated clients request `GET /cloudence/billing/google-play/status?catalog=2`.
+Deploy the backend before shipping the updated mobile catalog.
 
 Enable the Google Play Developer API. Grant the billing service account these
 Play Console permissions: **View financial data, orders, and cancellation survey

@@ -9,13 +9,13 @@ import { Transaction } from 'firebase-admin/firestore';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import {
   MAX_STORAGE_BYTES,
-  MAX_SUBSCRIBED_STORAGE_BYTES,
   SUBSCRIPTION_COLLECTION,
   SUBSCRIPTION_TOKEN_COLLECTION,
 } from './cloudence.constants';
 import {
   CloudenceSubscriptionRecord,
   GOOGLE_PLAY_PRODUCT_IDS,
+  GOOGLE_PLAY_PLANS,
   GooglePlayProductId,
   GooglePlaySubscriptionPurchase,
   isGooglePlayProductId,
@@ -29,7 +29,7 @@ type SubscriptionData = {
 
 type StorageEntitlement = {
   all: number;
-  plan: 'free' | '50gb';
+  plan: 'free' | '50gb' | '100gb';
   expiresAt: string | null;
   productId: GooglePlayProductId | null;
 };
@@ -41,10 +41,10 @@ export class CloudenceBillingService {
     private readonly googlePlay: GooglePlayPublisherService,
   ) {}
 
-  status() {
+  status(includePlus = false) {
     return {
       enabled: this.googlePlay.isConfigured(),
-      productIds: GOOGLE_PLAY_PRODUCT_IDS,
+      productIds: includePlus ? GOOGLE_PLAY_PRODUCT_IDS : [GOOGLE_PLAY_PRODUCT_IDS[0]],
     };
   }
 
@@ -122,7 +122,7 @@ export class CloudenceBillingService {
     const tokenRef = db.collection(SUBSCRIPTION_TOKEN_COLLECTION).doc(tokenHash);
     const tokenSnapshot = await tokenRef.get();
     const owner = tokenSnapshot.data() as
-      | { userId?: string; productId?: GooglePlayProductId }
+      | { userId?: string; productId?: GooglePlayProductId; replacedBy?: string }
       | undefined;
     if (
       !owner?.userId ||
@@ -131,6 +131,7 @@ export class CloudenceBillingService {
     ) {
       return { processed: false };
     }
+    if (owner.replacedBy) return { processed: true, stale: true };
 
     const subscriptionRef = db
       .collection(SUBSCRIPTION_COLLECTION)
@@ -228,9 +229,9 @@ export class CloudenceBillingService {
         ? await transaction.get(linkedRef)
         : null;
       const currentSnapshot = await transaction.get(subscriptionRef);
-      const tokenOwner = tokenSnapshot.data() as { userId?: string } | undefined;
+      const tokenOwner = tokenSnapshot.data() as { userId?: string; replacedBy?: string } | undefined;
       const linkedOwner = linkedSnapshot?.data() as
-        | { userId?: string }
+        | { userId?: string; productId?: GooglePlayProductId }
         | undefined;
       if (tokenOwner?.userId && tokenOwner.userId !== userId) {
         throw new ConflictException(
@@ -242,20 +243,24 @@ export class CloudenceBillingService {
           'This Google Play purchase is linked to another account.',
         );
       }
+      if (tokenOwner?.replacedBy) throw new BadRequestException('This subscription has been replaced. Restore your current plan.');
 
       const current = currentSnapshot.data() as SubscriptionData | undefined;
+      const subscriptions = { ...current?.subscriptions, [productId]: subscription };
+      const oldProductId = linkedOwner?.productId;
+      if (oldProductId && oldProductId !== productId && subscriptions[oldProductId]?.tokenHash === linkedHash) {
+        subscriptions[oldProductId] = { ...subscriptions[oldProductId]!, status: 'SUBSCRIPTION_STATE_EXPIRED', expiresAt: new Date().toISOString() };
+      }
       transaction.set(
         subscriptionRef,
         {
-          subscriptions: {
-            ...current?.subscriptions,
-            [productId]: subscription,
-          },
+          subscriptions,
           updatedAt: new Date().toISOString(),
         },
         { merge: true },
       );
       transaction.set(tokenRef, { userId, productId }, { merge: true });
+      if (linkedRef && linkedHash !== tokenHash) transaction.set(linkedRef, { replacedBy: tokenHash }, { merge: true });
     });
   }
 
@@ -280,13 +285,13 @@ export class CloudenceBillingService {
       )
       .sort(
         (left, right) =>
+          GOOGLE_PLAY_PLANS[right.productId].all - GOOGLE_PLAY_PLANS[left.productId].all ||
           Date.parse(right.subscription.expiresAt) -
           Date.parse(left.subscription.expiresAt),
       )[0];
     return active
       ? {
-          all: MAX_SUBSCRIBED_STORAGE_BYTES,
-          plan: '50gb',
+          ...GOOGLE_PLAY_PLANS[active.productId],
           expiresAt: active.subscription.expiresAt,
           productId: active.productId,
         }
@@ -313,6 +318,9 @@ export class CloudenceBillingService {
           : []),
     ];
     const snapshots = await Promise.all(refs.map((ref) => ref.get()));
+    if ((snapshots[0]?.data() as { replacedBy?: string } | undefined)?.replacedBy) {
+      throw new BadRequestException('This subscription has been replaced. Restore your current plan.');
+    }
     if (
         snapshots.some((snapshot) => {
           const owner = snapshot.data() as { userId?: string } | undefined;
