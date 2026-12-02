@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 import { createHash } from 'crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { FirebaseAdminService } from '../modules/firebase-admin/firebase-admin.service';
+import { resolveRuntimeLimitStore } from './runtime-limit-config';
 
 type LimitOptions = {
   collection?: string;
@@ -26,17 +27,16 @@ export class RuntimeLimitService {
     { count: number; resetAt: number }
   >();
   private readonly localReplayBuckets = new Map<string, number>();
-  private readonly store: 'memory' | 'firestore' | 'redis' =
-    process.env.NODE_ENV === 'test' ? 'memory'
-      : process.env.RUNTIME_LIMIT_STORE === 'firestore' ? 'firestore'
-        : process.env.RUNTIME_LIMIT_STORE === 'redis' ? 'redis' : 'memory';
+  private readonly store = resolveRuntimeLimitStore();
   private readonly redis: Redis | null;
   private redisConnection: Promise<void> | null = null;
 
   constructor(private readonly firebaseAdmin: FirebaseAdminService) {
     this.redis = this.store === 'redis' ? this.createRedisClient() : null;
     if (process.env.NODE_ENV === 'production' && this.store === 'memory') {
-      this.logger.warn('Runtime limits are process-local. Set RUNTIME_LIMIT_STORE=redis or firestore before scaling to multiple instances.');
+      throw new Error(
+        'Production requires shared runtime limits. Configure RUNTIME_LIMIT_STORE=redis or firestore.',
+      );
     }
   }
 

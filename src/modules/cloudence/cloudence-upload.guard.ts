@@ -1,8 +1,9 @@
-import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { RuntimeLimitService } from '../../common/runtime-limit.service';
 import { AuthenticatedUser } from '../auth/authenticated-user';
 import { MAX_PLUS_UPLOAD_BYTES } from './cloudence-upload-limits';
+import type { CloudenceUploadContext } from './cloudence-upload-context';
 
 /** Run after authentication and before Multer reads the multipart body. */
 @Injectable()
@@ -14,7 +15,7 @@ export class CloudenceUploadGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const http = context.switchToHttp();
-    const request = http.getRequest<Request & { user?: AuthenticatedUser }>();
+    const request = http.getRequest<Request & CloudenceUploadContext & { user?: AuthenticatedUser }>();
     if (!request.user) throw new UnauthorizedException('Authentication required.');
     const response = http.getResponse<Response>();
     const uid = request.user.uid;
@@ -37,7 +38,10 @@ export class CloudenceUploadGuard implements CanActivate {
       if (remaining) this.activeUsers.set(uid, remaining); else this.activeUsers.delete(uid);
     };
     response.once('finish', release);
-    response.once('close', release);
+    // A disconnected client does not stop scanning/storage promises already running.
+    // Hold its reservation until the outer upload interceptor actually finishes.
+    request.releaseCloudenceUpload = release;
+    response.once('close', () => { if (!request.cloudenceProcessing) release(); });
     try {
       const limit = await this.runtimeLimits.reserve({
         collection: 'cloudence_upload_limits', key: uid, limit: 15, windowMs: 60_000,
@@ -46,6 +50,7 @@ export class CloudenceUploadGuard implements CanActivate {
         response.setHeader('Retry-After', String(limit.retryAfterSeconds));
         throw new HttpException('Upload rate limit reached. Please wait a minute before uploading more files.', HttpStatus.TOO_MANY_REQUESTS);
       }
+      if (request.destroyed || response.destroyed) throw new BadRequestException('The upload connection closed.');
       return true;
     } catch (error) {
       release();

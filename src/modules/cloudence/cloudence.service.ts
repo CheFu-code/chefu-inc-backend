@@ -49,6 +49,8 @@ import { findOwnedDuplicatesByHash } from "./cloudence-deduplication";
 import { stripImageMetadata } from "./cloudence-image-sanitizer";
 import { CloudenceBillingService } from "./cloudence-billing.service";
 import { assertCloudenceUploadSize } from "./cloudence-upload-limits";
+import { ClamAvScannerService } from "../../common/clamav-scanner.service";
+import { assertNoSecretLeak } from "./cloudence-dlp";
 
 type StorageQuota = Record<
   CloudenceFileType,
@@ -104,6 +106,7 @@ export class CloudenceService {
     @Optional() private readonly cloudflareR2Storage?: CloudflareR2StorageService,
     @Optional() private readonly billing?: CloudenceBillingService,
     @Optional() private readonly retention?: CloudenceRetentionService,
+    @Optional() private readonly malwareScanner?: ClamAvScannerService,
   ) {}
 
   /**
@@ -142,7 +145,18 @@ export class CloudenceService {
     this.assertSafeBuffer(buffer, name, contentType);
 
     // DLP scan: block accidental secret, private key, and cloud credential leaks
-    this.assertNoSecretLeak(buffer, name, contentType);
+    assertNoSecretLeak(buffer, name, contentType);
+
+    if (!this.malwareScanner) {
+      throw new ServiceUnavailableException(
+        "File scanning is temporarily unavailable. Please try again later.",
+      );
+    }
+    if (!(await this.malwareScanner.scan(rawBuffer))) {
+      throw new BadRequestException(
+        "The uploaded file was rejected as potentially unsafe.",
+      );
+    }
 
     // Sanitize SVG vector files against stored XSS
     const ext = this.extension(name);
@@ -805,6 +819,7 @@ export class CloudenceService {
     if (this.retention) {
       const result = await this.retention.trash(user, id);
       this.invalidateQuotaCache(user.uid);
+      void this.logAudit(user, 'file.deleted', id, { recoveryDays: result.recoveryDays, softDelete: true });
       return result;
     }
     const ref = this.firebaseAdmin.db().collection(COLLECTION).doc(id);
@@ -1210,77 +1225,6 @@ export class CloudenceService {
     }
   }
 
-  private assertNoSecretLeak(
-    buffer: Buffer<ArrayBufferLike>,
-    name: string,
-    contentType: string,
-  ) {
-    const ext = this.extension(name);
-    const isTextual =
-      contentType.startsWith("text/") ||
-      contentType.includes("json") ||
-      contentType.includes("xml") ||
-      contentType.includes("yaml") ||
-      contentType.includes("javascript") ||
-      [
-        "txt",
-        "env",
-        "json",
-        "yml",
-        "yaml",
-        "xml",
-        "conf",
-        "config",
-        "properties",
-        "ini",
-        "pem",
-        "key",
-        "crt",
-      ].includes(ext);
-
-    if (!isTextual) return;
-
-    // Scan first 1MB of text for accidental credential/private key leakage
-    const sample = buffer
-      .subarray(0, Math.min(buffer.length, 1024 * 1024))
-      .toString("utf8");
-
-    // 1. Private SSH/RSA/EC/PGP Keys
-    if (
-      /-----BEGIN[ A-Z0-9_-]*(?:PRIVATE KEY|RSA PRIVATE KEY|OPENSSH PRIVATE KEY|EC PRIVATE KEY)-----/i.test(
-        sample,
-      )
-    ) {
-      throw new BadRequestException(
-        "Security alert: The file contains an unencrypted private key and was blocked by Data Loss Prevention (DLP).",
-      );
-    }
-
-    // 2. AWS Access Key IDs
-    if (/\bAKIA[0-9A-Z]{16}\b/.test(sample)) {
-      throw new BadRequestException(
-        "Security alert: The file contains AWS Access Key credentials and was blocked by Data Loss Prevention (DLP).",
-      );
-    }
-
-    // 3. GitHub Personal Access Tokens
-    if (/\b(?:ghp|gho|ghu|ghs|ghr)_[0-9a-zA-Z]{36}\b/.test(sample)) {
-      throw new BadRequestException(
-        "Security alert: The file contains a GitHub Access Token and was blocked by Data Loss Prevention (DLP).",
-      );
-    }
-
-    // 4. OpenAI / AI Service Secret Keys
-    if (
-      /\bsk-[a-zA-Z0-9]{20,T3BlbkFJ[a-zA-Z0-9]{20,}\b/.test(sample) ||
-      /\bsk-proj-[a-zA-Z0-9_-]{40,}\b/.test(sample)
-    ) {
-      throw new BadRequestException(
-        "Security alert: The file contains an AI API Secret Key and was blocked by Data Loss Prevention (DLP).",
-      );
-    }
-  }
-
   private sanitizeSvgBuffer(
     buffer: Buffer<ArrayBufferLike>,
   ): Buffer<ArrayBufferLike> {
@@ -1480,7 +1424,7 @@ export class CloudenceService {
             }
           }
 
-          // Cache display names only, never authorization or recipient membership.
+          // Cache display metadata only, never authorization or recipient membership.
           if (fullName && fullName !== emailName) {
             if (this.ownerNames.size >= 5000)
               this.ownerNames.delete(this.ownerNames.keys().next().value!);
@@ -1543,7 +1487,12 @@ export class CloudenceService {
       extension: file.extension,
       url: edgeContentUrl(file) ?? this.contentUrl(file.id),
       size: file.size,
-      owner: file.owner,
+      owner: {
+        id: file.owner.id,
+        fullName: file.owner.fullName,
+        ...(file.ownerId === user.uid ? { email: file.owner.email } : {}),
+        ...(file.owner.avatar ? { avatar: file.owner.avatar } : {}),
+      },
       isOwner: file.ownerId === user.uid,
       users: file.users,
       createdAt: file.createdAt,

@@ -14,8 +14,10 @@
 - `RUNTIME_LIMIT_STORE=redis` enables atomic distributed Redis fixed-window
   rate limits and replay protection (using the existing `ioredis` dependency).
   `RUNTIME_LIMIT_STORE=firestore` remains supported; `memory` is appropriate
-  only for single-instance development/testing. Configured distributed
-  stores now fail closed by default if unavailable.
+  only for single-instance development/testing. Production startup requires a
+  distributed store; when the store is unset, an existing
+  `RUNTIME_LIMIT_REDIS_URL`, `REDIS_URL`, or `REDIS_HOST` selects Redis.
+  Configured distributed stores fail closed by default if unavailable.
 - The main CI workflow includes security, LiftWise and Cloudence regression
   suites. No authentication APIs, MFA requirements, OAuth redirects, cookie
   format or response contracts were intentionally changed.

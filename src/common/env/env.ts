@@ -1,6 +1,7 @@
 import { validateStoreEnv } from '../../modules/store/store.config';
 import { GOOGLE_PLAY_PACKAGE_NAME } from '../../modules/cloudence/google-play-billing.constants';
 import { googlePlayFederationIssues } from '../../modules/cloudence/google-play-auth.config';
+import { hasDistributedRuntimeLimitStore } from '../runtime-limit-config';
 
 export interface MissingVariable {
   name: string;
@@ -283,6 +284,17 @@ export function validateBackendEnv(
   }
   if (coreMissing.length > 0) {
     groups.push({ service: 'Core Server / CORS', missing: coreMissing });
+  }
+
+  if (isProduction && !hasDistributedRuntimeLimitStore(env)) {
+    groups.push({
+      service: 'Distributed Runtime Limits',
+      missing: [{
+        name: 'RUNTIME_LIMIT_STORE',
+        description:
+          'Use redis or firestore in production; Redis can be inferred from RUNTIME_LIMIT_REDIS_URL, REDIS_URL, or REDIS_HOST',
+      }],
+    });
   }
 
   // Auth & Session group

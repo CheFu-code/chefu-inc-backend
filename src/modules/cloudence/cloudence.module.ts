@@ -15,6 +15,15 @@ import { CloudenceBillingService } from "./cloudence-billing.service";
 import { GooglePlayPublisherService } from "./google-play-publisher.service";
 import { GooglePlayRtdnController } from "./google-play-rtdn.controller";
 import { StorageHealthController, StorageHealthService } from "./storage-health.controller";
+import { ClamAvScannerService } from "../../common/clamav-scanner.service";
+import { CloudenceRetentionService } from './cloudence-retention.service';
+import { CloudenceVersionsService } from './cloudence-versions.service';
+import { CloudenceLibraryController } from './cloudence-library.controller';
+import { CloudenceInsightsController, CloudenceInsightsService } from './cloudence-insights.controller';
+import { CloudenceUploadTempCleanup } from './cloudence-upload-temp';
+import { CloudenceLinksService } from './cloudence-links.service';
+import { CloudenceLinksController, CloudencePublicLinksController } from './cloudence-links.controller';
+import { CloudenceReportCacheService } from './cloudence-report-cache.service';
 
 @Module({
   imports: [
@@ -29,9 +38,14 @@ import { StorageHealthController, StorageHealthService } from "./storage-health.
     CloudenceBillingController,
     GooglePlayRtdnController,
     StorageHealthController,
+    CloudenceLibraryController,
+    CloudenceInsightsController,
+    CloudenceLinksController,
+    CloudencePublicLinksController,
   ],
   providers: [
     CloudenceService,
+    ClamAvScannerService,
     CloudenceUploadGuard,
     CloudenceFoldersService,
     CloudenceSharedAccessService,
@@ -39,6 +53,12 @@ import { StorageHealthController, StorageHealthService } from "./storage-health.
     CloudenceBillingService,
     GooglePlayPublisherService,
     StorageHealthService,
+    CloudenceRetentionService,
+    CloudenceVersionsService,
+    CloudenceInsightsService,
+    CloudenceUploadTempCleanup,
+    CloudenceLinksService,
+    CloudenceReportCacheService,
   ],
 })
 export class CloudenceModule {}

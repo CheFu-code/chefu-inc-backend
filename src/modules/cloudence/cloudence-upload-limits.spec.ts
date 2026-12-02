@@ -14,7 +14,9 @@ void test('Pro doubles each existing file-type limit without changing free limit
   ] as const) {
     assert.equal(cloudenceUploadLimit(name, mime, 'free').maxBytes, free * MB);
     assert.equal(cloudenceUploadLimit(name, mime, '50gb').maxBytes, free * 2 * MB);
-    assert.equal(cloudenceUploadLimit(name, mime, '100gb').maxBytes, free * 2 * MB);
+    assert.equal(cloudenceUploadLimit(name, mime, '100gb').maxBytes, free * 5 * MB);
+    assert.doesNotThrow(() => assertCloudenceUploadSize(name, mime, free * 5 * MB, '100gb'));
+    assert.throws(() => assertCloudenceUploadSize(name, mime, free * 5 * MB + 1, '100gb'), /File size/);
     assert.doesNotThrow(() => assertCloudenceUploadSize(name, mime, free * MB, 'free'));
     assert.throws(() => assertCloudenceUploadSize(name, mime, free * MB + 1, 'free'), /File size/);
     assert.doesNotThrow(() => assertCloudenceUploadSize(name, mime, free * 2 * MB, '50gb'));
@@ -56,6 +58,7 @@ void test('subscription expiration during upload rejects the commit and removes 
       ? { plan: 'free', all: MAX_STORAGE_BYTES } : { plan: '50gb', all: MAX_SUBSCRIBED_STORAGE_BYTES } },
     // These checks have their own regression coverage; focus this fixture on commit-time entitlement changes.
     assertSafeBuffer: () => {}, assertNoSecretLeak: () => {}, getOwnedStorageBytes: async () => 0,
+    malwareScanner: { scan: async () => true },
     withOwnerProfiles: async (items: unknown[]) => items,
     cloudflareR2Storage: { uploadBuffer: async () => { staged++; }, delete: async () => { cleaned++; } },
     logger: { warn() {}, error() {} },

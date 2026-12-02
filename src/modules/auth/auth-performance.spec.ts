@@ -88,6 +88,7 @@ test('OAuth authorization with a saved phone contact issues the registered PKCE 
   assert.equal(expired.pathname, '/login');
   assert.equal(codes.length, 1, 'invalid requests and revoked sessions issue no codes');
 });
+
 function response() {
   const headers = new Map<string, unknown>();
   const cookies: unknown[] = [];

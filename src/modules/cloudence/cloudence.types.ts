@@ -31,10 +31,18 @@ export type CloudenceFileDocument = {
   deletedAt?: string;
   deletedBy?: string;
   retained?: boolean;
+  retentionKind?: 'file' | 'version';
   purgeAfter?: string;
+  cleanupAfter?: string;
+  cleanupShard?: number;
+  purgeLeaseToken?: string;
+  purgeLeaseUntil?: number;
+  purgeAttempts?: number;
+  metadataExpiresAt?: FirebaseFirestore.Timestamp;
   isPurging?: boolean;
   versionParentId?: string;
   versions?: string[];
+  protectedLinkRevision?: number;
   sha256?: string;
   shareExpiresAt?: string;
   shareExpiresAtByUser?: Record<string, string | null>;
@@ -74,7 +82,7 @@ export type CloudenceFileResponse = {
   /** Authenticated API content endpoint; storage URLs never leave the backend. */
   url: string;
   size: number;
-  owner: { id: string; fullName: string; email: string; avatar?: string };
+  owner: { id: string; fullName: string; email?: string; avatar?: string };
   users: string[];
   createdAt: string;
   updatedAt: string;

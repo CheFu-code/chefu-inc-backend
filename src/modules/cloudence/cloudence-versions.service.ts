@@ -7,6 +7,7 @@ import { COLLECTION } from './cloudence.constants';
 import { CloudenceFileDocument } from './cloudence.types';
 import { assertVersionOwner } from './cloudence-versions';
 import { CloudenceRetentionService } from './cloudence-retention.service';
+import { cleanupShard } from './cloudence-work';
 
 const content = (file: CloudenceFileDocument) => ({ size: file.size, sha256: file.sha256 || '', url: file.url,
   storageProvider: file.storageProvider || 'cloudinary', storageKey: file.storageKey || '', publicId: file.publicId,
@@ -21,9 +22,10 @@ export class CloudenceVersionsService {
     const parent = (await db.collection(COLLECTION).doc(id).get()).data() as CloudenceFileDocument | undefined;
     assertVersionOwner(parent, user.uid);
     const entitled = (await this.billing.getEntitlement(user.uid)).plan === '100gb';
-    const versions = await Promise.all((parent.versions || []).map(versionId => db.collection(COLLECTION).doc(versionId).get()));
+    const refs = (parent.versions || []).slice(0, 5).map(versionId => db.collection(COLLECTION).doc(versionId));
+    const versions = refs.length ? await db.getAll(...refs, { fieldMask: ['name', 'size', 'createdAt', 'versionParentId', 'ownerId', 'retained', 'isPurging', 'storageDeletionStatus'] }) : [];
     return { canRestore: entitled, versions: versions.map(doc => ({ ...doc.data(), id: doc.id } as CloudenceFileDocument))
-      .filter(file => file.versionParentId === id && file.retained && !file.isPurging && file.storageDeletionStatus !== 'complete')
+      .filter(file => file.ownerId === user.uid && file.versionParentId === id && file.retained && !file.isPurging && file.storageDeletionStatus !== 'complete')
       .map(file => ({ id: file.id, name: file.name, size: file.size, createdAt: file.createdAt })) };
   }
   async restore(user: AuthenticatedUser, id: string, versionId: string) {
@@ -50,7 +52,7 @@ export class CloudenceVersionsService {
       const version = (await tx.get(versionRef)).data() as CloudenceFileDocument | undefined;
       if (version?.versionParentId !== id || version.ownerId !== user.uid) throw new BadRequestException('Version was not found.');
       tx.update(ref, { versions: (parent.versions || []).filter(value => value !== versionId) });
-      tx.update(versionRef, { purgeAfter: new Date().toISOString(), shareExpiresAt: FieldValue.delete() });
+      tx.update(versionRef, { purgeAfter: new Date().toISOString(), cleanupAfter: new Date().toISOString(), cleanupShard: cleanupShard(user.uid), shareExpiresAt: FieldValue.delete() });
     });
     return this.retention.purge(versionId, user.uid);
   }

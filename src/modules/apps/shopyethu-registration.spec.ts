@@ -12,10 +12,14 @@ test('ShopYethu web keeps central sessions and Android has an exact native PKCE 
   });
 });
 
-test('Cloudence mobile is a public OIDC client with only its exact native callback', () => {
+test('Cloudence mobile is a public OIDC client with exact native and verified app callbacks', () => {
   assert.deepEqual(resolveOauthClient('cloudence-mobile'), {
     id: 'cloudence-mobile', appId: 'cloudence', name: 'Cloudence Mobile',
-    redirectUris: ['cloudence://sso-callback'], scopes: ['openid', 'profile', 'email'],
+    redirectUris: [
+      'cloudence://sso-callback',
+      'https://myaccount.chefu.co.za/sso-callback',
+    ],
+    scopes: ['openid', 'profile', 'email'],
   });
   assert.equal(resolveOauthClient('cloudence-mobile-secret'), null);
 });

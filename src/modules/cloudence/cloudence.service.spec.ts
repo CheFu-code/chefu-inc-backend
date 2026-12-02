@@ -12,6 +12,10 @@ import type { CloudenceFileDocument } from './cloudence.types';
 import type { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import type { RuntimeLimitService } from '../../common/runtime-limit.service';
 import {
+  ClamAvUnavailableError,
+  type ClamAvScannerService,
+} from '../../common/clamav-scanner.service';
+import {
   CloudinaryStorageCapacityError,
   isCloudinaryStorageCapacityError,
   type CloudinaryStorageService,
@@ -137,6 +141,9 @@ function fixture(
   let r2UploadHandler: (() => Promise<void>) | undefined;
   let r2DeleteFailure: unknown;
   let uploadFailure: unknown;
+  let malwareScanHandler: (buffer: Buffer) => boolean | Promise<boolean> =
+    (_buffer) => true;
+  const malwareScans: Buffer[] = [];
   const service = new CloudenceService(
     firebaseAdmin,
     { reserve: async () => ({ limited: false }) } as unknown as RuntimeLimitService,
@@ -173,6 +180,13 @@ function fixture(
       },
     } as unknown as import('../../common/cloudflare-r2-storage.service').CloudflareR2StorageService,
     billing,
+    undefined,
+    {
+      scan: async (buffer: Buffer) => {
+        malwareScans.push(buffer);
+        return malwareScanHandler(buffer);
+      },
+    } as unknown as ClamAvScannerService,
   );
   return {
     service,
@@ -188,10 +202,12 @@ function fixture(
     r2Deletions,
     uploadOptions,
     deletionTypes,
+    malwareScans,
     setUploadHandler: (handler: () => Promise<void>) => { uploadHandler = handler; },
     setR2UploadHandler: (handler: () => Promise<void>) => { r2UploadHandler = handler; },
     failR2Delete: (error: unknown) => { r2DeleteFailure = error; },
     failCloudinaryUpload: (error: unknown) => { uploadFailure = error; },
+    setMalwareScanHandler: (handler: (buffer: Buffer) => boolean | Promise<boolean>) => { malwareScanHandler = handler; },
     failProfiles: () => { failProfiles = true; },
     failTransactions: () => { failTransactions = true; },
   };
@@ -205,11 +221,14 @@ test('existing owned and shared files use their own account names without exposi
     profilePicture: 'https://example.com/owner.png',
   });
   const result = await f.service.list(viewer, {});
-  assert.equal(result.documents.find((item) => item.id === 'owned')?.owner.fullName, 'Viewer Name');
+  const owned = result.documents.find((item) => item.id === 'owned');
+  assert.equal(owned?.owner.fullName, 'Viewer Name');
+  assert.equal(owned?.owner.email, viewer.email);
   for (const shared of result.documents.filter((item) => item.id.startsWith('shared'))) {
     assert.equal(shared.owner.fullName, 'Actual Owner');
     assert.equal(shared.owner.id, 'owner');
     assert.equal(shared.owner.avatar, 'https://example.com/owner.png');
+    assert.equal(shared.owner.email, undefined);
     assert.deepEqual(shared.users, []);
   }
   assert.equal(f.profileBatches.length, 1);
@@ -383,6 +402,34 @@ test('quota lookup failures stop uploads before sending an asset to storage', as
   assert.deepEqual(f.uploads, []);
 }));
 
+test('malware detection rejects Cloudence uploads before writing them to storage', async () => withUploadConfig(async () => {
+  const f = fixture();
+  f.setMalwareScanHandler(() => false);
+  f.records.set('cloudence_quotas/viewer', { used: 0 });
+  await assert.rejects(
+    f.service.upload(viewer, Buffer.from('file contents'), 'notes.txt', 'text/plain'),
+    /potentially unsafe/,
+  );
+  assert.equal(f.malwareScans.length, 1);
+  assert.deepEqual(f.uploads, []);
+  assert.deepEqual(f.r2Uploads, []);
+}));
+
+test('malware scanner outages fail closed before Cloudence storage writes', async () => withUploadConfig(async () => {
+  const f = fixture();
+  f.setMalwareScanHandler(() => {
+    throw new ClamAvUnavailableError('ENOENT');
+  });
+  f.records.set('cloudence_quotas/viewer', { used: 0 });
+  await assert.rejects(
+    f.service.upload(viewer, Buffer.from('file contents'), 'notes.txt', 'text/plain'),
+    (error: unknown) =>
+      error instanceof ClamAvUnavailableError && error.getStatus() === 503,
+  );
+  assert.deepEqual(f.uploads, []);
+  assert.deepEqual(f.r2Uploads, []);
+}));
+
 test('expired sharing hides files from recipients and blocks download requests', async () => {
   const shared = file('shared', 'owner', 'owner@example.com');
   shared.shareExpiresAt = '2000-01-01T00:00:00Z';
@@ -395,13 +442,23 @@ test('owner names are reused without extra profile reads until the display cache
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const f = fixture([file('owned')]);
-  f.records.set('users/viewer@example.com', { fullname: 'Original Name' });
+  f.records.set('users/viewer@example.com', {
+    fullname: 'Original Name',
+    profilePicture: 'https://example.com/original.png',
+  });
   await f.service.list(viewer, {});
-  f.records.set('users/viewer@example.com', { fullname: 'New Name' });
-  assert.equal((await f.service.list(viewer, {})).documents[0].owner.fullName, 'Original Name');
+  f.records.set('users/viewer@example.com', {
+    fullname: 'New Name',
+    profilePicture: 'https://example.com/new.png',
+  });
+  const cached = (await f.service.list(viewer, {})).documents[0].owner;
+  assert.equal(cached.fullName, 'Original Name');
+  assert.equal(cached.avatar, 'https://example.com/original.png');
   assert.equal(f.profileBatches.length, 1);
   now += 5 * 60_000 + 1;
-  assert.equal((await f.service.list(viewer, {})).documents[0].owner.fullName, 'New Name');
+  const refreshed = (await f.service.list(viewer, {})).documents[0].owner;
+  assert.equal(refreshed.fullName, 'New Name');
+  assert.equal(refreshed.avatar, 'https://example.com/new.png');
   assert.equal(f.profileBatches.length, 2);
 });
 

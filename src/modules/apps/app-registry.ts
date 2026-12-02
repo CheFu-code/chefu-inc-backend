@@ -139,7 +139,10 @@ export const CHEFU_OAUTH_CLIENTS: ChefuOauthClient[] = [
         id: "cloudence-mobile",
         appId: "cloudence",
         name: "Cloudence Mobile",
-        redirectUris: ["cloudence://sso-callback"],
+        redirectUris: [
+            "cloudence://sso-callback",
+            "https://myaccount.chefu.co.za/sso-callback",
+        ],
         scopes: ["openid", "profile", "email"],
     },
 ];

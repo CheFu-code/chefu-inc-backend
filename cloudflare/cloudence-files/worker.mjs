@@ -1,3 +1,6 @@
+import { serveProtectedLink } from './shared-links.mjs';
+import { fetchMetadata } from './backend-metadata.mjs';
+
 function secureHeaders(origin) {
   const headers = new Headers({
     'Cache-Control': 'private, no-store, max-age=0',
@@ -53,14 +56,13 @@ export async function serveFile(request, env, fetchBackend = fetch) {
     if (cookie) authHeaders.set('Cookie', cookie);
     const appId = request.headers.get('X-Chefu-App');
     if (appId) authHeaders.set('X-Chefu-App', appId);
-    const grantResponse = await fetchBackend(grantUrl, {
+    const grantResponse = await fetchMetadata(grantUrl, {
       headers: authHeaders, redirect: 'manual', cache: 'no-store', signal: request.signal,
-    });
+    }, request, fetchBackend);
     if (!grantResponse.ok) {
-      await grantResponse.body?.cancel();
       return reply([401, 403, 404, 429].includes(grantResponse.status) ? grantResponse.status : 503, 'File access is unavailable.');
     }
-    const grant = await grantResponse.json();
+    const grant = grantResponse.data;
     if (typeof grant.key !== 'string' || !grant.key.startsWith('cloudence/') || typeof grant.name !== 'string') {
       return reply(503, 'File delivery is unavailable.');
     }
@@ -101,4 +103,5 @@ export async function serveFile(request, env, fetchBackend = fetch) {
   }
 }
 
-export default { fetch: (request, env) => serveFile(request, env) };
+export default { fetch: (request, env) => new URL(request.url).pathname.startsWith('/s/')
+  ? serveProtectedLink(request, env, serveFile) : serveFile(request, env) };

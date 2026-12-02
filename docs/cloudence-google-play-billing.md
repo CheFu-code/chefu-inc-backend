@@ -7,7 +7,10 @@ Cloudence supports these Android monthly subscriptions (total storage, not addit
 | Pro | `cloudence_pro_monthly` | 50 GiB | R39.99/month |
 | Pro Plus | `cloudence_pro_plus_monthly` | 100 GiB | R79.99/month |
 
-Both paid tiers have the same file-type upload limits, up to 100 MiB per file. The
+Pro supports uploads up to 100 MiB and 7-day deleted file recovery. Pro Plus supports
+uploads up to 250 MiB, 30-day recovery, the last five file versions, protected sharing
+links, batch background removal and detailed storage insights. File-type limits apply.
+See [feature behavior and rollout](cloudence-plan-features.md). The
 backend remains authoritative: the app sends a purchase token, the backend
 checks it with the Android Publisher API, and only then records the entitlement.
 The highest active tier grants its quota without stacking. Purchase requests include a

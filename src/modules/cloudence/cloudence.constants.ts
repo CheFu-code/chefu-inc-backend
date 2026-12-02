@@ -1,6 +1,7 @@
 export const COLLECTION = 'cloudenceFiles';
 export const AUDIT_COLLECTION = 'cloudence_audit_logs';
 export const QUOTA_COLLECTION = 'cloudence_quotas';
+export const LINK_COLLECTION = 'cloudence_protected_links';
 export const MAX_STORAGE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB quota per user
 export const MAX_SUBSCRIBED_STORAGE_BYTES = 50 * 1024 * 1024 * 1024;
 export const MAX_PLUS_STORAGE_BYTES = 100 * 1024 * 1024 * 1024;

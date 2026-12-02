@@ -11,6 +11,8 @@ import { CloudenceController } from './cloudence.controller';
 import { CloudenceService } from './cloudence.service';
 import { CloudenceUploadGuard } from './cloudence-upload.guard';
 import { EventEmitter } from 'node:events';
+import { Subject } from 'rxjs';
+import { CloudenceUploadTempCleanup } from './cloudence-upload-temp';
 import type { ExecutionContext } from '@nestjs/common';
 
 @Module({})
@@ -71,7 +73,7 @@ test('concurrency admission is bounded and slots are released after completion o
   const guard = new CloudenceUploadGuard({ reserve: async () => { reservations++; return { limited: false }; } } as unknown as RuntimeLimitService);
   function context(uid: string) {
     const response = Object.assign(new EventEmitter(), { setHeader() {} });
-    return { response, value: { switchToHttp: () => ({ getRequest: () => ({ user: { uid } }), getResponse: () => response }) } as ExecutionContext };
+    return { response, value: { switchToHttp: () => ({ getRequest: () => ({ user: { uid }, headers: { 'content-length': '1048576' } }), getResponse: () => response }) } as ExecutionContext };
   }
   const first = [context('a'), context('a'), context('a')];
   for (const item of first) await guard.canActivate(item.value);
@@ -86,4 +88,22 @@ test('concurrency admission is bounded and slots are released after completion o
   assert.equal(await guard.canActivate(next.value), true);
   next.response.emit('close');
   assert.equal(await guard.canActivate(context('a').value), true);
+});
+
+test('disconnecting during processing holds the reservation until scanning/storage actually finish', async () => {
+  const guard = new CloudenceUploadGuard({ reserve: async () => ({ limited: false }) } as unknown as RuntimeLimitService);
+  const make = () => {
+    const request = { user: { uid: 'owner' }, headers: { 'content-length': '1048576' } };
+    const response = Object.assign(new EventEmitter(), { setHeader() {} });
+    return { request, response, context: { switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }) } as ExecutionContext };
+  };
+  const first = make(), second = make(), third = make();
+  for (const entry of [first, second, third]) await guard.canActivate(entry.context);
+  const processing = new Subject();
+  const cleanup = new CloudenceUploadTempCleanup();
+  cleanup.intercept(first.context, { handle: () => processing }).subscribe();
+  first.response.emit('close');
+  await assert.rejects(guard.canActivate(make().context), /busy/);
+  processing.complete();
+  assert.equal(await guard.canActivate(make().context), true);
 });

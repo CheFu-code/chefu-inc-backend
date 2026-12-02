@@ -38,6 +38,8 @@ const VALID_PROD_ENV: NodeJS.ProcessEnv = {
   CLOUDFLARE_R2_BUCKET: 'private-cloudence',
   CLOUDFLARE_R2_ACCESS_KEY_ID: 'test-r2-key',
   CLOUDFLARE_R2_SECRET_ACCESS_KEY: 'test-r2-secret',
+  RUNTIME_LIMIT_STORE: 'redis',
+  RUNTIME_LIMIT_REDIS_URL: 'rediss://runtime-limits.example:6379',
 };
 
 void test('validateBackendEnv passes when all required development variables are provided', () => {
@@ -52,6 +54,27 @@ void test('validateBackendEnv passes when all required production variables are 
   assert.equal(result.isValid, true);
   assert.equal(result.allMissing.length, 0);
   assert.equal(result.error, undefined);
+});
+
+void test('production runtime limits can reuse the existing Redis connection config', () => {
+  const result = validateBackendEnv({
+    ...VALID_PROD_ENV,
+    RUNTIME_LIMIT_STORE: undefined,
+    RUNTIME_LIMIT_REDIS_URL: undefined,
+    REDIS_URL: 'rediss://runtime-limits.example:6379',
+  });
+  assert.equal(result.isValid, true);
+});
+
+void test('validateBackendEnv rejects process-local production runtime limits', () => {
+  const invalidEnv: NodeJS.ProcessEnv = {
+    ...VALID_PROD_ENV,
+    RUNTIME_LIMIT_STORE: 'memory',
+    RUNTIME_LIMIT_REDIS_URL: '',
+  };
+  const result = validateBackendEnv(invalidEnv);
+  assert.equal(result.isValid, false);
+  assert.ok(result.allMissing.includes('RUNTIME_LIMIT_STORE'));
 });
 
 void test('validateBackendEnv supports FIREBASE_SERVICE_ACCOUNT alternative in production', () => {

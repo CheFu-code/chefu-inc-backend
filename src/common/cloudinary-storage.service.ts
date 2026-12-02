@@ -92,13 +92,16 @@ export class CloudinaryStorageService {
     });
   }
 
-  async delete(publicId: string, resourceType: 'image' | 'video' | 'raw', deliveryType: 'upload' | 'authenticated' = 'upload') {
+  async delete(publicId: string, resourceType: 'image' | 'video' | 'raw', deliveryType: 'upload' | 'authenticated' = 'upload', timeoutMs = 60_000) {
     assertCloudinaryConfigured();
-    const result = await cloudinary.uploader.destroy(publicId, {
+    // The runtime supports timeout; the SDK's destroy overload omits this option.
+    const options = {
       resource_type: resourceType,
       type: deliveryType,
       invalidate: true,
-    });
+      timeout: timeoutMs,
+    };
+    const result = await cloudinary.uploader.destroy(publicId, options);
     if (result.result !== 'ok' && result.result !== 'not found') {
       throw new Error(`Cloudinary asset deletion failed (${result.result}).`);
     }

@@ -4,17 +4,12 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  ServiceUnavailableException,
 } from '@nestjs/common';
-import { execFile } from 'node:child_process';
 import { Country, State } from 'country-state-city';
 import { FieldValue } from 'firebase-admin/firestore';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { promisify } from 'node:util';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import isEmail from 'validator/lib/isEmail';
+import { ClamAvScannerService } from '../../common/clamav-scanner.service';
 import { RuntimeLimitService } from '../../common/runtime-limit.service';
 import { AuthenticatedUser } from '../auth/authenticated-user';
 import { ResendService } from '../email/resend.service';
@@ -48,8 +43,6 @@ const CAREER_ROLES_BY_DEPARTMENT: Record<string, readonly string[]> = {
 const COUNTRIES_BY_NAME = new Map(
   Country.getAllCountries().map(country => [country.name, country]),
 );
-const execFileAsync = promisify(execFile);
-
 @Injectable()
 export class SubmissionsService {
   private readonly logger = new Logger(SubmissionsService.name);
@@ -58,6 +51,7 @@ export class SubmissionsService {
     private readonly firebaseAdmin: FirebaseAdminService,
     private readonly resendService: ResendService,
     private readonly runtimeLimits: RuntimeLimitService,
+    private readonly malwareScanner: ClamAvScannerService,
   ) {}
 
   async submitContact(user: AuthenticatedUser, input: Record<string, unknown>) {
@@ -325,36 +319,10 @@ export class SubmissionsService {
   }
 
   private async scanCv(buffer: Buffer) {
-    const scanDirectory = await mkdtemp(join(tmpdir(), 'chefu-cv-scan-'));
-    const scanPath = join(scanDirectory, 'upload');
-
-    try {
-      await writeFile(scanPath, buffer, { mode: 0o600 });
-      await execFileAsync(
-        process.env.CLAMSCAN_PATH || '/usr/bin/clamscan',
-        ['--no-summary', '--infected', scanPath],
-        {
-          timeout: 30_000,
-          maxBuffer: 1024 * 1024,
-        },
+    if (!(await this.malwareScanner.scan(buffer))) {
+      throw new BadRequestException(
+        'The uploaded CV was rejected as potentially unsafe.',
       );
-    } catch (error) {
-      const processError = error as NodeJS.ErrnoException & { code?: number | string };
-      if (String(processError.code) === '1') {
-        throw new BadRequestException('The uploaded CV was rejected as potentially unsafe.');
-      }
-
-      this.logger.error(
-        JSON.stringify({
-          event: 'career_cv_scan_unavailable',
-          errorCode: processError.code || 'unknown',
-        }),
-      );
-      throw new ServiceUnavailableException(
-        'CV scanning is temporarily unavailable. Please try again later.',
-      );
-    } finally {
-      await rm(scanDirectory, { recursive: true, force: true });
     }
   }
 

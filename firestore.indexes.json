@@ -1,5 +1,39 @@
 {
   "indexes": [
+    {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "cleanupShard", "order": "ASCENDING" },
+        { "fieldPath": "isDeleted", "order": "ASCENDING" },
+        { "fieldPath": "cleanupAfter", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "isDeleted", "order": "ASCENDING" },
+        { "fieldPath": "purgeAfter", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "isDeleted", "order": "ASCENDING" },
+        { "fieldPath": "retained", "order": "ASCENDING" },
+        { "fieldPath": "retentionKind", "order": "ASCENDING" },
+        { "fieldPath": "purgeAfter", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cloudence_protected_links", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "fileId", "order": "ASCENDING" },
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "revoked", "order": "ASCENDING" },
+        { "fieldPath": "expiresAt", "order": "ASCENDING" }
+      ]
+    },
     { "collectionGroup": "shopyethu_reviews", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "productId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }
     ] },
@@ -187,6 +221,16 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "cloudence_link_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "cloudence_upload_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "runtime_api_rate_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "cloudenceFiles", "fieldPath": "metadataExpiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "cloudenceFiles", "fieldPath": "cleanupAfter", "indexes": [] },
+    { "collectionGroup": "cloudenceFiles", "fieldPath": "purgeAfter", "indexes": [] },
+    { "collectionGroup": "cloudence_insight_reports", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "cloudence_insight_reports", "fieldPath": "report", "indexes": [] },
+    { "collectionGroup": "cloudence_protected_links", "fieldPath": "expiresAt", "ttl": true, "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }] },
+    { "collectionGroup": "downloadSessions", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "auth_trusted_devices", "fieldPath": "expiresAt", "ttl": true, "indexes": [
       { "order": "ASCENDING", "queryScope": "COLLECTION" }
     ] },
