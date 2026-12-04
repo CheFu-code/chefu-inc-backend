@@ -43,10 +43,11 @@ export class RuntimeLimitService {
   private createRedisClient(): Redis {
     const connectionOptions = {
       lazyConnect: true,
-      connectTimeout: 1500,
+      connectTimeout: 10000,
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
-      retryStrategy: () => null,
+      retryStrategy: (times: number) => Math.min(times * 200, 2000),
+      autoResendUnfulfilledCommands: false,
     } as const;
     const url = process.env.RUNTIME_LIMIT_REDIS_URL || process.env.REDIS_URL;
     let client: Redis;
@@ -71,6 +72,7 @@ export class RuntimeLimitService {
       this.logger.warn(JSON.stringify({
         event: 'runtime_limit_redis_error',
         errorName: error.name,
+        ...this.redisErrorDetails(error),
       }));
     });
     return client;
@@ -79,7 +81,9 @@ export class RuntimeLimitService {
   private async connectedRedis(): Promise<Redis> {
     const client = this.redis;
     if (!client) throw new Error('Distributed runtime limit storage is unavailable.');
-    if (client.status === 'wait') {
+    if (this.redisConnection) {
+      await this.redisConnection;
+    } else if (client.status === 'wait' || client.status === 'end') {
       if (!this.redisConnection) {
         const pending = client.connect();
         this.redisConnection = pending.finally(() => { this.redisConnection = null; });
@@ -92,12 +96,31 @@ export class RuntimeLimitService {
     return client;
   }
 
+  // Log only allowlisted diagnostic categories, never raw Redis messages or URLs.
+  private redisErrorDetails(error: unknown) {
+    const message = error instanceof Error ? error.message : '';
+    const code = (error as { code?: unknown } | null)?.code;
+    const knownCodes = ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'];
+    const category = /WRONGPASS|NOAUTH|NOPERM/i.test(message) ? 'authentication_or_acl'
+      : /timeout|timed out/i.test(message) ? 'timeout'
+      : /certificate|TLS|SSL/i.test(message) ? 'tls'
+      : /not connected|connection is closed|stream isn't writeable/i.test(message) ? 'disconnected'
+      : /distributed limit response/i.test(message) ? 'invalid_reply'
+      : 'other';
+    return {
+      errorCategory: category,
+      errorCode: typeof code === 'string' && knownCodes.includes(code) ? code : undefined,
+      redisStatus: this.redis?.status,
+    };
+  }
+
   private handleStoreError(operation: string, error: unknown) {
     this.logger.error(JSON.stringify({
       event: 'runtime_limit_store_unavailable',
       operation,
       store: this.store,
       errorName: error instanceof Error ? error.name : 'unknown',
+      ...this.redisErrorDetails(error),
     }));
     // Fail closed whenever distributed storage was explicitly requested.
     // A server-local fallback would allow cross-instance rate-limit/replay bypass.
