@@ -77,3 +77,37 @@ test('Unexpected Redis replies fail closed instead of granting requests', async 
       return true;
     });
 });
+
+test('Concurrent requests share a single initial Redis connection', async () => {
+  const { service, redis } = setupRedisFake();
+  let connections = 0;
+  Object.assign(redis, {
+    status: 'wait',
+    connect: async () => {
+      connections++;
+      redis.status = 'connecting';
+      await Promise.resolve();
+      redis.status = 'ready';
+    },
+  });
+  const opts = { key: 'connection-test', limit: 10, windowMs: 2000 };
+  await Promise.all([service.reserve(opts), service.reserve(opts)]);
+  assert.equal(connections, 1);
+});
+
+test('A terminal Redis connection can recover on a later request', async () => {
+  const { service, redis } = setupRedisFake();
+  Object.assign(redis, {
+    status: 'end',
+    connect: async () => { redis.status = 'ready'; },
+  });
+  const result = await service.reserve({ key: 'recovery-test', limit: 10, windowMs: 2000 });
+  assert.equal(result.limited, false);
+});
+
+test('Requests fail closed while Redis is reconnecting', async () => {
+  const { service, redis } = setupRedisFake();
+  redis.status = 'reconnecting';
+  await assert.rejects(service.reserve({ key: 'reconnect-test', limit: 10, windowMs: 2000 }),
+    (error: unknown) => (error as { getStatus(): number }).getStatus() === 503);
+});
