@@ -26,7 +26,11 @@ export class RateLimitMiddleware implements NestMiddleware {
       next();
       return;
     }
-    if (request.method === 'OPTIONS' || request.path === '/health') {
+    if (
+      request.method === 'OPTIONS' ||
+      request.path === '/health' ||
+      (['GET', 'HEAD'].includes(request.method) && request.path === '/.well-known/assetlinks.json')
+    ) {
       next();
       return;
     }
