@@ -25,6 +25,8 @@ import { auditRequestContext, hashForAudit } from '../../common/security-audit';
 import { CHEFU_APP_HEADER } from '../apps/app-registry';
 import { afterSuccessfulAuthResponse } from './auth-performance';
 import { AuthSecurityRoutes } from './auth-security.routes';
+import { normalizeRegistrationMetadata } from './registration-metadata';
+import { resolveRegistrationOrigin } from './registration-origin';
 import {
     buildDeviceAuthChallenge,
     hashDevicePollSecret,
@@ -599,6 +601,8 @@ export abstract class AuthOnboardingRoutes extends AuthSecurityRoutes {
             code?: string;
             password?: string;
             displayName?: string;
+            metadata?: unknown;
+            returnTo?: unknown;
         },
         @Headers(CHEFU_APP_HEADER) chefuApp: string | undefined,
         @Req() request: Request,
@@ -612,6 +616,10 @@ export abstract class AuthOnboardingRoutes extends AuthSecurityRoutes {
         const code = body.code?.trim() || '';
         const password = typeof body.password === 'string' ? body.password : '';
         const displayName = String(body.displayName || '').trim();
+        const registrationMetadata = {
+            ...normalizeRegistrationMetadata(body.metadata),
+            ...await resolveRegistrationOrigin(sessionAppId, body.returnTo, this.appsService),
+        };
         if (email.length > 254 || !isEmail(email)) {
             throw new BadRequestException('Enter a valid email address.');
         }
@@ -815,6 +823,7 @@ export abstract class AuthOnboardingRoutes extends AuthSecurityRoutes {
             response,
             true,
             true,
+            registrationMetadata,
         );
         try {
             await this.firebaseAdmin.db().runTransaction(async transaction => {

@@ -285,6 +285,7 @@ test('welcome email uses a bounded request and a hashed per-account idempotency 
 });
 
 test('signup awaits verification, profile/session creation, challenge cleanup and audit before scheduling welcome', async () => {
+  const metadata = { registrationSource: 'web', registrationVersion: '0.1.0', deviceType: 'mobile', preferredLanguage: 'en', timezone: 'Africa/Johannesburg' };
   const events: string[] = [];
   const challenge: any = { codeHash: createHash('sha256').update('123456').digest('hex'), expiresAt: Timestamp.fromMillis(Date.now() + 60_000) };
   const db = {
@@ -305,12 +306,12 @@ test('signup awaits verification, profile/session creation, challenge cleanup an
       createCustomToken: async () => 'custom',
     }) },
     exchangeCustomTokenForIdToken: async () => 'id',
-    createSession: async (...args: any[]) => { assert.equal(args[5], true); events.push('session'); },
+    createSession: async (...args: any[]) => { assert.equal(args[5], true); assert.deepEqual(args[6], { ...metadata, registrationAppId: 'root', registrationPlatform: 'unknown' }); events.push('session'); },
     recordAccountSecurityActivity: async () => { events.push('audit'); },
     resendService: { sendSignupWelcomeEmail: async () => { events.push('welcome'); } },
   });
   const res = response();
-  const result = await controller.verifyEmailVerificationCode({ email: 'alice@example.test', code: '123456', password: 'test-password', displayName: 'Alice' }, 'root', request, res);
+  const result = await controller.verifyEmailVerificationCode({ email: 'alice@example.test', code: '123456', password: 'test-password', displayName: 'Alice', metadata }, 'root', request, res);
   assert.equal(result.success, true);
   assert.deepEqual(events, ['rate-limit', 'claim', 'user', 'suppression', 'session', 'cleanup', 'audit']);
   res.emit('finish');

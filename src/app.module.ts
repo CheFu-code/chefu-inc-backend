@@ -9,6 +9,7 @@ import { FirebaseAdminModule } from './modules/firebase-admin/firebase-admin.mod
 import { HealthController } from './modules/health/health.controller';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { QuantumModule } from './modules/quantum/quantum.module';
+import { CompanyProductsModule } from './modules/company-products/company-products.module';
 import { ProductsModule } from './modules/products/products.module';
 import { SubmissionsModule } from './modules/submissions/submissions.module';
 import { SentryModule } from '@sentry/nestjs/setup';
@@ -34,6 +35,7 @@ const sharedServiceModules = [
 const productModules = [
   QuantumModule,
   ProductsModule,
+  CompanyProductsModule,
   SubmissionsModule,
   CloudenceModule,
   LiftWiseModule,

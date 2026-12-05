@@ -7,6 +7,7 @@ import { FirebaseDecodedToken } from './auth-controller.types';
 import { authStage } from './auth-performance';
 import { decodeJwtPayload } from './auth.controller.base';
 import { phoneContact } from './phone-contact';
+import { RegistrationMetadata } from './registration-metadata';
 import { ADMIN_ROLE } from './roles';
 import { assessSessionRisk } from './session-risk';
 import { SESSION_COOKIE_NAME,SESSION_MAX_AGE_SECONDS,SESSION_META_COOKIE_NAME } from './session.constants';
@@ -20,6 +21,7 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
         @Res({ passthrough: true }) response: Response,
         trustDevice = false,
         signupSession = false,
+        registrationMetadata?: RegistrationMetadata,
     ) {
         const idToken = authorization?.startsWith('Bearer ')
             ? authorization.slice('Bearer '.length)
@@ -115,7 +117,7 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
         }
 
         await authStage(response, 'profile_sync', () =>
-            this.ensureUserProfile(decodedToken, sessionAppId, request),
+            this.ensureUserProfile(decodedToken, sessionAppId, request, signupSession ? registrationMetadata : undefined),
         );
         const signupAlertSuppressed = decodedToken.email
             ? await this.consumeSignupSignInAlertSuppression(decodedToken.email)

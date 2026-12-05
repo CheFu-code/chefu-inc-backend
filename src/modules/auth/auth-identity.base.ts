@@ -6,6 +6,7 @@ import { getClientIp as getTrustedClientIp, hashForAudit } from '../../common/se
 import { ChefuAppId } from '../apps/app-registry';
 import { FirebaseDecodedToken } from './auth-controller.types';
 import { AuthProfileBase } from './auth-profile.base';
+import { RegistrationMetadata } from './registration-metadata';
 import { TRUSTED_DEVICE_CHALLENGE_COOKIE_NAME, TRUSTED_DEVICE_CHALLENGE_TTL_MS, TRUSTED_DEVICE_EMAIL_MAX_SENDS_PER_DAY, TRUSTED_DEVICE_EMAIL_SEND_COOLDOWNS_MS } from './auth.controller.base.shared';
 export class AuthIdentityBase extends AuthProfileBase {
     protected async recordServerDetectedCountry(email: string | undefined, request: Request) {
@@ -47,7 +48,7 @@ export class AuthIdentityBase extends AuthProfileBase {
             return expiresAtMs > Date.now();
         });
     }
-    protected async ensureUserProfile(decodedToken: FirebaseDecodedToken, appId: ChefuAppId, request?: Request) {
+    protected async ensureUserProfile(decodedToken: FirebaseDecodedToken, appId: ChefuAppId, request?: Request, registrationMetadata?: RegistrationMetadata) {
         const email = decodedToken.email?.trim().toLowerCase();
         if (!email)
             return;
@@ -101,6 +102,7 @@ export class AuthIdentityBase extends AuthProfileBase {
                 ? { accountStatus: 'active' }
                 : {}),
             authProvider: decodedToken.firebase?.sign_in_provider || 'unknown',
+            ...(registrationMetadata && !existingUser?.metadata ? { metadata: registrationMetadata } : {}),
             ...(shouldSeedProfilePicture
                 ? {
                     profilePicture: firebaseProfilePicture,
@@ -129,6 +131,7 @@ export class AuthIdentityBase extends AuthProfileBase {
             },
         }, { merge: true });
         batch.set(appProfileRef, {
+            ...(registrationMetadata && !appProfileSnapshot.exists ? { metadata: registrationMetadata } : {}),
             ...(!appProfileSnapshot.exists ? { createdAt: now } : {}),
             appId,
             enabled: true,
