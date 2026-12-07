@@ -24,6 +24,7 @@ import { CloudenceUploadTempCleanup } from './cloudence-upload-temp';
 import { CloudenceLinksService } from './cloudence-links.service';
 import { CloudenceLinksController, CloudencePublicLinksController } from './cloudence-links.controller';
 import { CloudenceReportCacheService } from './cloudence-report-cache.service';
+import { CloudencePlanEmailService } from './cloudence-plan-email.service';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { CloudenceReportCacheService } from './cloudence-report-cache.service';
     CloudenceSharedAccessService,
     CloudenceNotificationsService,
     CloudenceBillingService,
+    CloudencePlanEmailService,
     GooglePlayPublisherService,
     StorageHealthService,
     CloudenceRetentionService,

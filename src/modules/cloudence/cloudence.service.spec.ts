@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { MAX_STORAGE_BYTES } from './cloudence.constants';
 import { CloudenceService } from './cloudence.service';
 import { CloudenceBillingService } from './cloudence-billing.service';
+import type { CloudencePlanEmailService } from './cloudence-plan-email.service';
 import { GooglePlayPublisherService } from './google-play-publisher.service';
 import type { CloudenceFileDocument } from './cloudence.types';
 import type { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
@@ -326,6 +327,7 @@ test('verified 50 GB subscriptions are enforced in the upload transaction', asyn
     new CloudenceBillingService(
       firebase,
       {} as GooglePlayPublisherService,
+      {} as CloudencePlanEmailService,
     ),
   );
   paid.records.set('users/viewer@example.com', { fullname: 'Viewer' });

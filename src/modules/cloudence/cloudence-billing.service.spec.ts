@@ -12,6 +12,7 @@ import {
 import { GooglePlayPublisherService } from './google-play-publisher.service';
 import { GOOGLE_PLAY_PRODUCT_IDS } from './google-play-billing.constants';
 import type { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
+import type { CloudencePlanEmailService } from './cloudence-plan-email.service';
 
 function fixture() {
   const records = new Map<string, Record<string, unknown>>();
@@ -84,11 +85,13 @@ function fixture() {
     },
   };
   const firebase = { db: () => db } as unknown as FirebaseAdminService;
+  const emails: unknown[][] = [];
   const service = new CloudenceBillingService(
     firebase,
     googlePlay as unknown as GooglePlayPublisherService,
+    { send: async (...args: unknown[]) => { emails.push(args); } } as unknown as CloudencePlanEmailService,
   );
-  return { service, records, purchases, acknowledgements };
+  return { service, records, purchases, acknowledgements, emails };
 }
 
 function activeSubscription(
@@ -115,6 +118,8 @@ void test('Pro Plus grants a verified 100 GB quota', async () => {
   assert.equal(entitlement.plan, '100gb');
   assert.equal(entitlement.all, MAX_PLUS_STORAGE_BYTES);
   assert.equal(entitlement.productId, product);
+  assert.equal(f.emails.length, 1);
+  assert.ok(f.records.has(`${SUBSCRIPTION_COLLECTION}/user-1`));
 });
 
 void test('the highest active tier wins without stacking, regardless of expiration order', async () => {
@@ -226,6 +231,7 @@ void test('a purchase bound to another user cannot be acknowledged or claimed', 
     /already linked/,
   );
   assert.deepEqual(f.acknowledgements, []);
+  assert.equal(f.emails.length, 0);
 });
 
 void test('purchases without the authenticated account identifier are rejected', async () => {

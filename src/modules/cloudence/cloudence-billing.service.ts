@@ -22,6 +22,7 @@ import {
   isSubscriptionStateEntitled,
 } from './google-play-billing.constants';
 import { GooglePlayPublisherService } from './google-play-publisher.service';
+import { CloudencePlanEmailService } from './cloudence-plan-email.service';
 
 type SubscriptionData = {
   subscriptions?: Partial<Record<GooglePlayProductId, CloudenceSubscriptionRecord>>;
@@ -39,6 +40,7 @@ export class CloudenceBillingService {
   constructor(
     private readonly firebaseAdmin: FirebaseAdminService,
     private readonly googlePlay: GooglePlayPublisherService,
+    private readonly planEmail: CloudencePlanEmailService,
   ) {}
 
   status(includePlus = false) {
@@ -99,6 +101,7 @@ export class CloudenceBillingService {
       token,
       purchase.linkedPurchaseToken,
     );
+    await this.planEmail.send(userId, productId, subscription);
     return this.getEntitlement(userId);
   }
 
@@ -176,6 +179,7 @@ export class CloudenceBillingService {
       token,
       purchase.linkedPurchaseToken,
     );
+    await this.planEmail.send(owner.userId, owner.productId, subscription);
     return { processed: true };
   }
 
