@@ -14,6 +14,7 @@ import {
   FolderSettings,
 } from "./cloudence-folders.service";
 import { CloudenceNotificationsService } from "./cloudence-notifications.service";
+import { CloudenceStorageEmailService } from "./cloudence-storage-email.service";
 import { FieldValue, Transaction } from "firebase-admin/firestore";
 import { createHash, randomUUID } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
@@ -107,6 +108,7 @@ export class CloudenceService {
     @Optional() private readonly billing?: CloudenceBillingService,
     @Optional() private readonly retention?: CloudenceRetentionService,
     @Optional() private readonly malwareScanner?: ClamAvScannerService,
+    @Optional() private readonly storageEmail?: CloudenceStorageEmailService,
   ) {}
 
   /**
@@ -305,6 +307,7 @@ export class CloudenceService {
         ...committedQuota,
         ...transactionEntitlement,
       });
+      void this.storageEmail?.send(user.uid, committedQuota.used, transactionEntitlement.all);
       if (
         previousUsed / transactionEntitlement.all < 0.8 &&
         committedQuota.used / transactionEntitlement.all >= 0.8
@@ -953,12 +956,14 @@ export class CloudenceService {
     const entitlement = this.billing
       ? await this.billing.getEntitlement(user.uid)
       : { all: MAX_STORAGE_BYTES, plan: "free" as const, expiresAt: null };
-    if (cached) return { ...cached, ...entitlement };
+    const quota = cached || await this.loadQuota(user.uid);
     const result = {
-      ...(await this.loadQuota(user.uid)),
+      ...quota,
+      used: Number(quota.used) || 0,
       ...entitlement,
     };
-    this.setCachedQuota(user.uid, result);
+    if (!cached) this.setCachedQuota(user.uid, result);
+    void this.storageEmail?.send(user.uid, Number(result.used), entitlement.all);
     return result;
   }
 
