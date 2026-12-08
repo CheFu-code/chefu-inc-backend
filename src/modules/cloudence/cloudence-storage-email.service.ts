@@ -46,8 +46,6 @@ export class CloudenceStorageEmailService {
       const ref = db.collection(STORAGE_EMAIL_COLLECTION).doc(userId);
       const existing = (await ref.get()).data() as Delivery | undefined;
       if (existing && (existing.leaseUntil > Date.now() || this.recentlySent(existing))) return;
-      const preferences = (await db.collection('cloudence_notification_preferences').doc(userId).get()).data();
-      if (preferences?.quotaAlertsEnabled === false) return;
       const user = await this.firebase.auth().getUser(userId);
       if (!user.email || user.disabled) return;
       const body = JSON.stringify({

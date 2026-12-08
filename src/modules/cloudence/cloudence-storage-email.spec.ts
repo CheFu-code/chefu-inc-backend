@@ -54,7 +54,7 @@ void test('sends at exactly 80% using the saved account and template variables, 
   assert.equal(f.requests.length, 1);
   const body = JSON.parse(String(f.requests[0].body));
   assert.deepEqual(body.to, ['delivered@resend.dev']);
-  assert.equal(body.template.id, 'test-template-id');
+  assert.equal(body.template.id, 'storage-limit-warning');
   assert.deepEqual(body.template.variables, {
     CUSTOMER_NAME: '&lt;Alex &amp; Sam&gt;', USED_PERCENT: '80',
     USED_STORAGE: '1.6 GB', TOTAL_STORAGE: '2 GB', YEAR: String(new Date().getUTCFullYear()),
@@ -64,20 +64,24 @@ void test('sends at exactly 80% using the saved account and template variables, 
   assert.ok(f.requests[0].signal);
 });
 
-void test('below threshold, invalid quota, disabled preferences and disabled users send nothing', async t => {
+void test('below threshold, invalid quota and disabled users send nothing', async t => {
   const f = fixture(t);
   for (const [used, total] of [[79, 100], [80, 0], [NaN, 100], [80, Infinity]]) {
     await f.service.send('owner', used, total);
   }
-  f.records.set('cloudence_notification_preferences/owner', { quotaAlertsEnabled: false });
-  await f.service.send('owner', 90, 100);
-  f.records.delete('cloudence_notification_preferences/owner');
   f.user.disabled = true;
   await new CloudenceStorageEmailService(f.firebase).send('owner', 90, 100);
   f.user.disabled = false;
   f.user.email = '';
   await new CloudenceStorageEmailService(f.firebase).send('owner', 90, 100);
   assert.equal(f.requests.length, 0);
+});
+
+void test('storage warning emails send even when quota alerts are disabled', async t => {
+  const f = fixture(t);
+  f.records.set('cloudence_notification_preferences/owner', { quotaAlertsEnabled: false });
+  await f.service.send('owner', 90, 100);
+  assert.equal(f.requests.length, 1);
 });
 
 void test('Firestore leases suppress duplicate sends across concurrent service instances', async t => {

@@ -19,7 +19,8 @@ Eligibility is checked after successful uploads and on storage usage/dashboard
 requests. It uses committed/server-calculated quota, not client values.
 Accounts already above 80%, including over-quota accounts, qualify on their next
 usage request. There is no scheduled scan or immediate backfill of all accounts.
-The existing quotaAlertsEnabled preference is respected (enabled by default).
+Storage warning emails send regardless of the quotaAlertsEnabled preference.
+That preference continues to control storage push notifications.
 Disabled accounts and accounts without an email are skipped.
 
 Successful sends have a durable seven-day cooldown per account, including across
