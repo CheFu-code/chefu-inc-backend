@@ -1,7 +1,7 @@
 import type { DocumentData } from 'firebase-admin/firestore';
 
 export const PRO_OFFER_ID = 'pro-35-off-2026-12';
-export const PRO_OFFER_TEMPLATE = 'cloudence-pro-35-off';
+export const PRO_OFFER_TEMPLATE = 'discount-offer';
 export const PRO_OFFER_END = Date.parse('2027-01-01T00:00:00+02:00');
 export const PRO_OFFER_DELAY = 15 * 60_000;
 export const PRO_OFFER_DELIVERIES = 'cloudence_pro_offer_emails';
