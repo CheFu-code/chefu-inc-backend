@@ -4,6 +4,7 @@ export type RegistrationMetadata = {
     registrationAppId?: string;
     registrationPlatform?: 'web' | 'mobile' | 'unknown';
     registrationClientId?: string;
+    registrationOs?: 'android' | 'ios';
     registrationSource?: 'web' | 'android' | 'ios' | 'desktop';
     registrationVersion?: string;
     deviceType?: 'mobile' | 'tablet' | 'desktop';

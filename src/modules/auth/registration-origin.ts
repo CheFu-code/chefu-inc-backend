@@ -7,6 +7,7 @@ export async function resolveRegistrationOrigin(
     appId: string,
     returnTo: unknown,
     apps: Pick<AppsService, 'policy' | 'resolveOauthClient'>,
+    userAgent?: string,
 ): Promise<RegistrationMetadata> {
     const unknown: RegistrationMetadata = { registrationAppId: appId, registrationPlatform: 'unknown' };
     if (typeof returnTo !== 'string' || returnTo.length > 8192) return unknown;
@@ -26,6 +27,8 @@ export async function resolveRegistrationOrigin(
             registrationAppId: appId,
             registrationClientId: client.id,
             registrationPlatform: client.id.endsWith('-mobile') ? 'mobile' : client.id.endsWith('-web') ? 'web' : 'unknown',
+            ...(/Android/i.test(userAgent || '') ? { registrationOs: 'android' as const }
+                : /iPhone|iPad|iPod/i.test(userAgent || '') ? { registrationOs: 'ios' as const } : {}),
         };
     }
     const policy = await apps.policy(appId);

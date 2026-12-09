@@ -618,7 +618,7 @@ export abstract class AuthOnboardingRoutes extends AuthSecurityRoutes {
         const displayName = String(body.displayName || '').trim();
         const registrationMetadata = {
             ...normalizeRegistrationMetadata(body.metadata),
-            ...await resolveRegistrationOrigin(sessionAppId, body.returnTo, this.appsService),
+            ...await resolveRegistrationOrigin(sessionAppId, body.returnTo, this.appsService, request.headers['user-agent']),
         };
         if (email.length > 254 || !isEmail(email)) {
             throw new BadRequestException('Enter a valid email address.');

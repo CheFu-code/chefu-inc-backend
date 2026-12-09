@@ -33,6 +33,17 @@ void test('Cloudence web registration uses its registered web destination or OAu
     });
 });
 
+void test('records Android and iOS separately without treating an Android web signup as mobile', async () => {
+    const android = await resolveRegistrationOrigin('cloudence', authorize().href, apps, 'Mozilla/5.0 (Linux; Android 15)');
+    assert.equal(android.registrationOs, 'android');
+    assert.equal(android.registrationClientId, 'cloudence-mobile');
+    const ios = await resolveRegistrationOrigin('cloudence', authorize().href, apps, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18)');
+    assert.equal(ios.registrationOs, 'ios');
+    const web = await resolveRegistrationOrigin('cloudence', authorize('cloudence-web').href, apps, 'Mozilla/5.0 (Linux; Android 15)');
+    assert.equal(web.registrationPlatform, 'web');
+    assert.equal(web.registrationClientId, 'cloudence-web');
+});
+
 void test('missing, unregistered, mismatched and tampered destinations remain unknown', async () => {
     const wrongCallback = authorize(); wrongCallback.searchParams.set('redirect_uri', 'attacker://callback');
     const wrongApp = authorize('quantum-mobile');
