@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { FirebaseAdminService } from '../../firebase-admin/firebase-admin.service';
 import { AuthenticatedUser } from '../../auth/authenticated-user';
@@ -17,21 +17,12 @@ type StoredSchedule = {
 };
 
 @Injectable()
-export class QuantumAgentSchedulesService implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setInterval>;
-  private ticking = false;
-  private readonly logger = new Logger(QuantumAgentSchedulesService.name);
+export class QuantumAgentSchedulesService {
   constructor(
     @Inject(FirebaseAdminService) private readonly firebase: FirebaseAdminService,
     @Inject(QuantumAgentDataService) private readonly data: QuantumAgentDataService,
   ) {}
   private collection() { return this.firebase.db().collection('quantum_agent_schedules'); }
-  onModuleInit() {
-    if (!process.env.QUANTUM_AGENT_WORKER_URL || !process.env.QUANTUM_AGENT_WORKER_SECRET) return;
-    this.timer = setInterval(() => { void this.tick(); }, 60_000);
-    this.timer.unref();
-  }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
   async list(user: AuthenticatedUser) {
     const rows = await this.collection().where('user_id', '==', user.uid).limit(500).get();
     return rows.docs.map(row => { const { lease_until, run_id, ...data } = row.data(); return { ...data, id: row.id }; })
@@ -124,14 +115,5 @@ export class QuantumAgentSchedulesService implements OnModuleInit, OnModuleDestr
     });
     if (failure) throw new ServiceUnavailableException(failure);
     return { id, status: 'completed', output };
-  }
-  private async tick() {
-    if (this.ticking) return;
-    this.ticking = true;
-    try {
-      const due = await this.collection().where('status', '==', 'active').where('next_run_at', '<=', new Date().toISOString()).orderBy('next_run_at').limit(10).get();
-      await Promise.allSettled(due.docs.map(doc => this.run(doc.id)));
-    } catch (error) { this.logger.error(error instanceof Error ? error.message : 'Schedule dispatcher failed.'); }
-    finally { this.ticking = false; }
   }
 }

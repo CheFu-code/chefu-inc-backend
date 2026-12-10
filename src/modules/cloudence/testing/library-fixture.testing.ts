@@ -17,7 +17,14 @@ export function file(id = 'file', size = 10): CloudenceFileDocument {
 }
 export function libraryFixture() {
   const records = new Map<string, any>(), deleted: string[] = [];
-  const operations = { queries: [] as { path: string; limit: number; selected?: string[]; returned: number }[], readOnlyTransactions: 0, batchReads: 0 };
+  const operations = {
+    queries: [] as { path: string; limit: number; selected?: string[]; returned: number; orders: string[]; filters: any[] }[],
+    readOnlyTransactions: 0, batchReads: 0, documentReads: 0, emptyQueryReads: 0, writes: 0,
+    readsByPath: {} as Record<string, number>, writesByPath: {} as Record<string, number>,
+    // Billing model only: assume one examined index entry per returned row.
+    // Real scanned entries require Firestore Query Explain; these are not measured.
+    estimatedIndexReads: 0,
+  };
   let plan: 'free' | '50gb' | '100gb' = '100gb', failDelete = false, tail = Promise.resolve();
   const clone = (value: any): any => Array.isArray(value) ? value.map(clone) : value && Object.getPrototypeOf(value) === Object.prototype
     ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)])) : value;
@@ -28,6 +35,8 @@ export function libraryFixture() {
     return { id: path.split('/').at(-1), ref: reference(path), exists: !!value, data: () => data };
   };
   function write(path: string, data: any, merge: boolean) {
+    operations.writes++;
+    operations.writesByPath[path] = (operations.writesByPath[path] || 0) + 1;
     const result = merge ? { ...records.get(path) } : {};
     for (const [key, value] of Object.entries(data)) {
       if (value instanceof FieldValue && value.isEqual(FieldValue.delete())) delete result[key];
@@ -36,7 +45,11 @@ export function libraryFixture() {
     records.set(path, result);
   }
   function reference(path: string): any {
-    return { path, id: path.split('/').at(-1), get: async () => snapshot(path), collection: (name: string) => query(`${path}/${name}`) };
+    return { path, id: path.split('/').at(-1), get: async () => {
+      operations.documentReads++;
+      operations.readsByPath[path] = (operations.readsByPath[path] || 0) + 1;
+      return snapshot(path);
+    }, collection: (name: string) => query(`${path}/${name}`) };
   }
   function query(path: string, filters: any[] = [], maximum = Infinity, orders: string[] = [], selected?: string[], after?: any[]): any {
     const valueOf = (entry: [string, any], field: string) => field === '__name__' ? entry[0].split('/').at(-1) : compare(entry[1][field]);
@@ -56,7 +69,13 @@ export function libraryFixture() {
           .sort((a, b) => compareTo(orders.map(field => valueOf(a, field)), orders.map(field => valueOf(b, field))));
         if (after) matches = matches.filter(entry => compareTo(orders.map(field => valueOf(entry, field)), after) > 0);
         const docs = matches.slice(0, maximum).map(([key]) => snapshot(key, selected));
-        operations.queries.push({ path, limit: maximum, selected, returned: docs.length });
+        operations.documentReads += docs.length;
+        if (!docs.length) operations.emptyQueryReads++;
+        const rangeFields = new Set(filters.filter(([, op]) => op !== '==').map(([field]) => field));
+        if (orders.includes('__name__')) rangeFields.add('__name__');
+        if (rangeFields.size) orders.forEach(field => rangeFields.add(field));
+        if (rangeFields.size > 1) operations.estimatedIndexReads += Math.ceil(docs.length / 1000);
+        operations.queries.push({ path, limit: maximum, selected, returned: docs.length, orders, filters });
         return { docs, size: docs.length };
       } };
   }

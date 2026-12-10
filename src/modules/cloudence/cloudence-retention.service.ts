@@ -11,14 +11,16 @@ import { CloudenceFileDocument } from './cloudence.types';
 import { planFeatures } from './cloudence-features';
 import { countsTowardQuota, readCloudenceQuota } from './cloudence-quota';
 import { CloudenceFoldersService } from './cloudence-folders.service';
-import { claimMaintenance, cleanupShard, CLEANUP_SHARDS, mapConcurrent } from './cloudence-work';
+import { cleanupShard, isRetentionDue, mapConcurrent, RETENTION_BATCH, RETENTION_LEGACY_MS, RETENTION_POLL_MS } from './cloudence-work';
+import { legacyRetentionPage } from './cloudence-retention-legacy';
 import { decodeTrashCursor, encodeTrashCursor } from './cloudence-cursors';
 
 @Injectable()
 export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
+  private legacyTimer?: ReturnType<typeof setInterval>;
   private busy = false;
-  private nextShard = Math.floor(Math.random() * CLEANUP_SHARDS);
+  private legacyBusy = false;
   private startup?: ReturnType<typeof setTimeout>;
   private readonly logger = new Logger(CloudenceRetentionService.name);
   constructor(private readonly firebase: FirebaseAdminService, private readonly billing: CloudenceBillingService,
@@ -26,12 +28,21 @@ export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy 
     private readonly folders: CloudenceFoldersService = new CloudenceFoldersService(firebase)) {}
   onModuleInit() {
     if (process.env.CLOUDENCE_RETENTION_WORKER_ENABLED === 'false') return;
-    this.timer = setInterval(() => void this.cleanup().catch(() => this.logger.warn('Retention cleanup will retry.')), 30_000);
+    this.timer = setInterval(() => void this.cleanup().catch(() => this.logger.warn('Retention cleanup will retry.')), RETENTION_POLL_MS);
     this.timer.unref();
-    this.startup = setTimeout(() => void this.cleanup().catch(() => this.logger.warn('Retention cleanup will retry.')), Math.random() * 5000);
+    this.legacyTimer = setInterval(() => void this.cleanupLegacy().catch(() => this.logger.warn('Legacy cleanup will retry.')), RETENTION_LEGACY_MS);
+    this.legacyTimer.unref();
+    this.startup = setTimeout(() => {
+      void this.cleanup().catch(() => this.logger.warn('Retention cleanup will retry.'));
+      void this.cleanupLegacy().catch(() => this.logger.warn('Legacy cleanup will retry.'));
+    }, Math.random() * 5000);
     this.startup.unref();
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); if (this.startup) clearTimeout(this.startup); }
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+    if (this.legacyTimer) clearInterval(this.legacyTimer);
+    if (this.startup) clearTimeout(this.startup);
+  }
   private owner(file: CloudenceFileDocument | undefined, uid: string): asserts file is CloudenceFileDocument {
     if (!file) throw new NotFoundException('File was not found.');
     if (file.ownerId !== uid) throw new ForbiddenException('Only the owner can manage this file.');
@@ -88,13 +99,14 @@ export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy 
     });
     return { status: 'success' };
   }
-  async purge(id: string, uid?: string) {
+  async purge(id: string, uid?: string, dueOnly = false) {
     const db = this.firebase.db(), ref = db.collection(COLLECTION).doc(id);
     const leaseToken = randomUUID();
     const claimed = await db.runTransaction(async tx => {
       const file = (await tx.get(ref)).data() as CloudenceFileDocument | undefined;
       if (uid) this.owner(file, uid);
       if (!file || file.storageDeletionStatus === 'complete') return [];
+      if (dueOnly && !isRetentionDue(file)) return [];
       if (!file.isDeleted) throw new BadRequestException('Move the file to deleted files before deleting permanently.');
       const nodes = [{ ref, file }];
       const versionRefs = (file.versions || []).slice(0, 5).map(versionId => db.collection(COLLECTION).doc(versionId));
@@ -105,11 +117,13 @@ export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy 
         if (version?.versionParentId === id && version.ownerId === file.ownerId && version.storageDeletionStatus !== 'complete') nodes.push({ ref: versionRef, file: version });
       });
       if (nodes.some(node => Number(node.file.purgeLeaseUntil) > Date.now())) throw new ConflictException('Cleanup is already running. Please reload shortly.');
+      if (dueOnly && nodes.some(node => node.file.cleanupAfter && Date.parse(node.file.cleanupAfter) > Date.now())) return [];
       for (const node of nodes) tx.update(node.ref, { isDeleted: true, isPurging: true,
         purgeLeaseToken: leaseToken, purgeLeaseUntil: Date.now() + 120_000,
         cleanupShard: cleanupShard(node.file.ownerId), cleanupAfter: new Date(Date.now() + 120_000).toISOString() });
       return nodes;
     });
+    if (!claimed.length) return { status: 'success', skipped: true };
     try {
     for (const { file } of claimed) {
       if (file.storageProvider === 'r2' && file.storageKey) await this.r2.delete(file.storageKey, { signal: AbortSignal.timeout(15_000) });
@@ -158,36 +172,33 @@ export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy 
     const started = Date.now(), db = this.firebase.db(), deadline = started + 20_000;
     const process = async (ids: string[]) => mapConcurrent(ids, 4, async id => {
       if (Date.now() >= deadline) return;
-      try { await this.purge(id); stats.processed++; }
+      try { const result = await this.purge(id, undefined, true); if (result.skipped) stats.skipped++; else stats.processed++; }
       catch (error) { if (error instanceof ConflictException) stats.skipped++; else stats.failed++; }
     });
     try {
-      for (let index = 0; index < 4 && Date.now() < deadline; index++) {
-        const shard = this.nextShard++ % CLEANUP_SHARDS;
-        if (!await claimMaintenance(db, `retention-${shard}`, 30_000)) continue;
-        const snapshot = await db.collection(COLLECTION).where('cleanupShard', '==', shard).where('isDeleted', '==', true)
-          .where('cleanupAfter', '<=', new Date().toISOString()).orderBy('cleanupAfter').select('cleanupAfter').limit(100).get();
-        if (snapshot.size === 100) stats.fullPages++;
-        if (snapshot.docs[0]) stats.oldestLagMs = Math.max(stats.oldestLagMs, Date.now() - Date.parse(snapshot.docs[0].data().cleanupAfter));
-        await process(snapshot.docs.map(doc => doc.id));
-      }
-      if (Date.now() < deadline && await claimMaintenance(db, 'retention-legacy', 60_000)) {
-        const legacyRef = db.collection('cloudence_maintenance').doc('retention-legacy');
-        const checkpoint = (await legacyRef.get()).data();
-        let query = db.collection(COLLECTION).where('isDeleted', '==', true).where('purgeAfter', '<=', new Date().toISOString())
-          .orderBy('purgeAfter').orderBy(FieldPath.documentId()).select('cleanupShard', 'purgeAfter');
-        if (checkpoint?.cursorDate && checkpoint?.cursorId) query = query.startAfter(checkpoint.cursorDate, checkpoint.cursorId);
-        const legacy = await query.limit(50).get(), last = legacy.docs.at(-1);
-        // Advance past sharded/retrying jobs too, so they cannot starve old records.
-        await db.runTransaction(async tx => {
-          if ((await tx.get(legacyRef)).data()?.leaseUntil !== checkpoint?.leaseUntil) return;
-          tx.update(legacyRef, { cursorDate: legacy.size === 50 && last ? last.data().purgeAfter : FieldValue.delete(),
-            cursorId: legacy.size === 50 && last ? last.id : FieldValue.delete() });
-        });
-        await process(legacy.docs.filter(doc => doc.data().cleanupShard === undefined).map(doc => doc.id));
-      }
+      const snapshot = await db.collection(COLLECTION).where('isDeleted', '==', true)
+        .where('cleanupAfter', '<=', new Date(Date.now()).toISOString()).orderBy('cleanupAfter')
+        .select('cleanupAfter').limit(RETENTION_BATCH).get();
+      if (!snapshot.size) return stats;
+      if (snapshot.size === RETENTION_BATCH) stats.fullPages++;
+      stats.oldestLagMs = Math.max(0, Date.now() - Date.parse(snapshot.docs[0].data().cleanupAfter));
+      await process(snapshot.docs.map(doc => doc.id));
       if (stats.processed || stats.failed) this.logger.log(JSON.stringify({ event: 'cloudence_retention_batch', ...stats, durationMs: Date.now() - started }));
       return stats;
     } finally { this.busy = false; }
+  }
+
+  async cleanupLegacy() {
+    if (this.legacyBusy) return;
+    this.legacyBusy = true;
+    try {
+      // No main-loop time budget: every discovered legacy ID is attempted before
+      // this page completes, preventing a slow page from skipping its tail.
+      const ids = await legacyRetentionPage(this.firebase.db());
+      await mapConcurrent(ids, 4, async id => {
+        try { await this.purge(id, undefined, true); }
+        catch (error) { if (!(error instanceof ConflictException)) this.logger.warn('Legacy purge will retry.'); }
+      });
+    } finally { this.legacyBusy = false; }
   }
 }

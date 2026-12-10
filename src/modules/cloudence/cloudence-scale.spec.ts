@@ -85,7 +85,7 @@ test('a live purge lease prevents duplicate provider deletion across instances',
   await assert.rejects(b.purge('file', owner.uid), /already running/);
   finish.resolve(); await running; assert.equal(deletes, 1);
 });
-test('shard leases stop replica duplication and failed objects back off without starving other jobs', async () => {
+test('per-file leases stop replica duplication and failed objects back off without starving other jobs', async () => {
   const f = libraryFixture(), past = new Date(Date.now() - 1).toISOString();
   for (const id of ['bad', 'good']) f.records.set(`${COLLECTION}/${id}`, { ...file(id), isDeleted: true, retained: true,
     cleanupShard: cleanupShard(owner.uid), purgeAfter: past, cleanupAfter: past });
@@ -93,7 +93,6 @@ test('shard leases stop replica duplication and failed objects back off without 
   (f.r2 as any).delete = async (key: string) => { attempts++; if (key.endsWith('/bad')) throw Error('Storage unavailable'); };
   const a = new CloudenceRetentionService(f.firebase, f.billing, f.r2, f.cloudinary);
   const b = new CloudenceRetentionService(f.firebase, f.billing, f.r2, f.cloudinary);
-  (a as any).nextShard = cleanupShard(owner.uid); (b as any).nextShard = cleanupShard(owner.uid);
   const results = await Promise.all([a.cleanup(), b.cleanup()]);
   assert.equal(attempts, 2); assert.equal(results.reduce((total, value) => total + (value?.processed || 0), 0), 1);
   const failed = f.records.get(`${COLLECTION}/bad`);
@@ -127,7 +126,6 @@ test('legacy cleanup checkpoints advance past sharded retries instead of repeate
   }
   f.records.set(`${COLLECTION}/zzz_legacy`, { ...file('zzz_legacy'), isDeleted: true, retained: true, purgeAfter: past });
   const retention = new CloudenceRetentionService(f.firebase, f.billing, f.r2, f.cloudinary);
-  await retention.cleanup(); assert.equal(f.deleted.length, 0);
-  f.records.get('cloudence_maintenance/retention-legacy').leaseUntil = 0;
-  await retention.cleanup(); assert.deepEqual(f.deleted, ['cloudence/owner/zzz_legacy']);
+  await retention.cleanupLegacy(); assert.equal(f.deleted.length, 0);
+  await retention.cleanupLegacy(); assert.deepEqual(f.deleted, ['cloudence/owner/zzz_legacy']);
 });

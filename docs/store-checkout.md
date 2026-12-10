@@ -30,13 +30,19 @@ redirects nor popup callbacks confirm a payment.
 ## Provider and operations
 
 `POST /store/checkout/webhook` authenticates exact raw bytes and atomically
-records a deduplicated event/job before responding. A leased worker verifies the
-provider transaction independently. Paid confirmation creates a fulfillment
-record/job in the same transaction. A configured idempotent delivery receiver
-can consume it; otherwise staff must handle the queue.
+records a deduplicated event/job before responding. Automatic background
+reconciliation was removed on 10 December 2026 to eliminate idle Firestore
+polling. Direct customer payment verification still checks Paystack. Queued
+verification, webhook and fulfillment jobs run only when the internal
+`CheckoutService.reconcile()` method is explicitly invoked; there is no automatic
+consumer or HTTP endpoint for that method. Paid confirmation still creates a
+fulfillment record/job in the same transaction. An explicit reconciliation can
+forward fulfillment to the configured idempotent receiver; otherwise staff must
+handle outstanding work.
 
 `GET /store/admin/alerts` and `POST /store/admin/retry-job` require the existing
-admin role. Refund/dispute notifications are recorded for financial review;
+admin role. Retrying a job queues it but does not execute it automatically.
+Refund/dispute notifications are recorded for financial review;
 there is no refund execution API.
 
 Do not release uncertain reservations solely on elapsed time. Local expiry

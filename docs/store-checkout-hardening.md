@@ -1,5 +1,11 @@
 # Checkout hardening audit and rollout
 
+Current behavior (10 December 2026): automatic store reconciliation polling has
+been removed. Historical worker descriptions below explain the original design.
+Direct payment verification remains available; queued payment, webhook and
+fulfillment jobs need an explicit internal `CheckoutService.reconcile()` call.
+See [current checkout operations](store-checkout.md#provider-and-operations).
+
 This change preserves NestJS, Firestore, Paystack InlineJS, integer ZAR prices,
 the existing shipping calculation, and the existing initialize/verify responses.
 It adds account recovery, a separate payment record, durable jobs, and stricter
@@ -172,8 +178,8 @@ integration, receipt delivery, and email sending are not supplied by this change
    preserves amount/status/stock/ownership, and can be rerun after interruption.
    Legacy paid fulfillment gets a migration review hold to avoid reshipping
    historical orders. Never automatically reinitialize migrated attempts.
-6. Deploy backend and upgraded client together. Keep at least one backend machine
-   running; `fly.toml` now requests this. Set `STORE_RECONCILIATION_ENABLED=true`.
+6. Deploy backend and upgraded client together. Automatic reconciliation is
+   removed; arrange explicit handling of queued jobs before relying on them.
 7. If using automated fulfillment, configure `STORE_FULFILLMENT_URL` and a
    32+ character `STORE_FULFILLMENT_TOKEN`, and verify receiver deduplication.
 8. Complete Paystack test-mode browser/webhook scenarios against the deployed
@@ -182,7 +188,7 @@ integration, receipt delivery, and email sending are not supplied by this change
    Rebuild the frontend after changing its public environment.
 
 Rollback: pause new checkout, preserve all new financial, event, identity, and job
-records, and keep compatible verification/reconciliation workers running. The
+records, and preserve compatible verification and explicit job processing. The
 migration is additive; it does not require destructive data rollback. Do not run
 the old writer alongside v2 or deploy it over v2 orders: it lacks account locking,
 identity constraints and job leases. Forward-fix processing or restore a compatible
@@ -201,7 +207,7 @@ configured in the deployment's monitoring system.
 
 Residual assumptions: external fulfillment honors the stable idempotency key;
 provider test/live credentials and webhooks match; Firestore indexes/rules are
-deployed; one worker remains running; operators review unresolved reservations;
+deployed; operators explicitly process jobs and review unresolved reservations;
 administrative absolute stock adjustments represent available stock and must be
 made from fresh data. A provider-accepted initialization whose access-code response
 is lost remains recoverable for status/support, but cannot automatically regain

@@ -54,9 +54,13 @@ the shared server secret. Set the same secret on both hosts. Keep the worker on
 HTTPS and allow requests lasting up to five minutes. Schedule creation/storage
 works without a worker, but Run reports that execution is not configured.
 
-The backend checks due schedules every minute when worker settings exist. A
-Firestore transaction claims a ten-minute lease before execution, preventing
-overlapping manual and automatic runs. Execution results are written into the
+Automatic schedule polling was removed on 10 December 2026 to eliminate idle
+Firestore reads. Saved schedules no longer run automatically at their configured
+times. Listing, creating and updating schedules remain available, and the owner
+can explicitly invoke `POST /quantum/agent/schedules/:id/run`. The worker URL and
+secret above are still required for that manual action; configuring them does
+not start a background poller. A Firestore transaction claims a ten-minute lease
+before execution, preventing overlapping runs. Execution results are written into the
 user's chat and schedule run history. A process crash after an external tool action
 can still produce a repeated action after lease expiry; external side effects are
 not exactly-once. Timezone calculations use the stored IANA timezone and skip

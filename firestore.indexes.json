@@ -3,6 +3,13 @@
     {
       "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "isDeleted", "order": "ASCENDING" },
+        { "fieldPath": "cleanupAfter", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
         { "fieldPath": "cleanupShard", "order": "ASCENDING" },
         { "fieldPath": "isDeleted", "order": "ASCENDING" },
         { "fieldPath": "cleanupAfter", "order": "ASCENDING" }

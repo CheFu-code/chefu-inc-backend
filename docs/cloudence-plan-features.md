@@ -32,9 +32,11 @@ collaborators and active links access the new current contents. History upload,
 download and restore require Pro Plus; owners can delete retained versions after
 a downgrade. Evicted versions are scheduled for cleanup.
 
-Cleanup uses 32 owner shards, shared scheduler leases and per-file purge leases.
-Each enabled instance visits four shards every 30 seconds, reading up to 100 due
-IDs per shard and processing four jobs concurrently. A 20-second scheduling budget
+Cleanup uses per-file purge leases. Each enabled instance queries up to 100 due
+IDs across all shards every five minutes and processes four jobs concurrently.
+Empty main polls write nothing. An hourly 50-row legacy pass handles records
+without cleanupAfter, writing its checkpoint only when it changes.
+A 20-second scheduling budget
 stops starting new jobs; an in-flight provider request can finish after that budget.
 Provider deletion has a 15-second timeout. Failures back off exponentially with
 jitter, up to 24 hours. Recovery deadlines are separate from retry scheduling.

@@ -9,12 +9,10 @@ import { readCloudenceQuota } from './cloudence-quota';
 import { COLLECTION, LINK_COLLECTION, QUOTA_COLLECTION } from './cloudence.constants';
 import { analyzeInsights } from './cloudence-insights.controller';
 import { file, libraryFixture, owner, stranger } from './testing/library-fixture.testing';
-import { cleanupShard } from './cloudence-work';
 
 function setup() {
   const f = libraryFixture(); f.records.set(`${COLLECTION}/file`, file());
   const retention = new CloudenceRetentionService(f.firebase, f.billing, f.r2, f.cloudinary);
-  (retention as any).nextShard = cleanupShard(owner.uid);
   const versions = new CloudenceVersionsService(f.firebase, f.billing, retention);
   const quota = () => f.db.runTransaction((tx: any) => readCloudenceQuota(f.db, tx, owner.uid));
   return { f, retention, versions, quota };

@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Transaction } from 'firebase-admin/firestore';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
@@ -11,9 +11,8 @@ import { StoreJob, StoreJobsService } from './store-jobs.service';
 export type { StoreOrder } from './payment.model';
 
 @Injectable()
-export class CheckoutService implements OnModuleInit, OnModuleDestroy {
+export class CheckoutService {
   private readonly logger = new Logger(CheckoutService.name);
-  private timer?: ReturnType<typeof setInterval>;
   private running = false;
   constructor(
     @Inject(FirebaseAdminService) private readonly firebase: FirebaseAdminService,
@@ -21,12 +20,6 @@ export class CheckoutService implements OnModuleInit, OnModuleDestroy {
     @Inject(ProductsService) private readonly products: ProductsService,
     @Inject(StoreJobsService) private readonly jobs: StoreJobsService,
   ) {}
-  onModuleInit() {
-    if (!process.env.PAYSTACK_SECRET_KEY || process.env.STORE_RECONCILIATION_ENABLED === 'false') return;
-    this.timer = setInterval(() => { void this.reconcile().catch(() => this.log('worker_unavailable')); }, 15_000);
-    this.timer.unref();
-  }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
   private get db() { return this.firebase.db(); }
   private log(event: string, reference?: string) { this.logger.log(JSON.stringify({ event: `store_${event}`, ...(reference ? { reference } : {}) })); }
   private audit(tx: Transaction, reference: string, action: string, details: Record<string, unknown> = {}) {
@@ -245,6 +238,7 @@ export class CheckoutService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
   async reconcile() {
+    // Explicit invocation only. Store reconciliation has no automatic poller.
     if (this.running) return;
     this.running = true;
     try { await this.jobs.run(job => this.processJob(job)); } finally { this.running = false; }

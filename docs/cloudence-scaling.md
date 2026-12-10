@@ -15,7 +15,7 @@ establish a traffic capacity or latency guarantee for the deployed infrastructur
 | Insights, rebuild | One projected scan of at most 5,001 records per account per 5 minutes; 2 concurrent scans and 64 pending account requests per instance |
 | Shared file download | Four fresh authorization document reads in a read-only transaction, with parallel reads; bytes stream through Cloudflare |
 | Password checks | Two simultaneous scrypt operations per instance; excess requests receive 429 |
-| Cleanup | 32 owner shards; up to 4 shard pages of 100 due jobs per instance per tick; 4 purge jobs at once |
+| Cleanup | One indexed page of 100 due jobs across all shards every 5 minutes per instance; 4 purges at once; hourly 50-row legacy pass |
 | Uploads | Existing 512 MiB reservation budget, at most 6 local uploads and 3 per account, plus shared rate limits |
 
 These are operation budgets, not throughput measurements. Firestore still bills
@@ -25,15 +25,16 @@ cached access. The Worker has no cache of permission decisions or shared session
 
 ## Replica coordination and failures
 
-Scheduler leases spread visits to indexed cleanup shards and avoid repeated scans
-of the same shard across instances. Per-file leases fence storage cleanup, including
+The main poll queries due cleanup dates across all shards without scheduler lease
+writes. Empty queries write nothing. Per-file leases fence storage cleanup, including
 parent/version overlaps. A crashed instance's lease expires after two minutes;
 another instance can retry. Storage deletion is idempotent and final accounting is
 transactional. Failed cleanup is rescheduled, with exponential backoff and jitter,
 so one unavailable object does not block later jobs. Retry scheduling never extends
 the file's recovery deadline.
-The bounded legacy sweep persists a timestamp/ID checkpoint, so sharded retry
-records cannot permanently block older jobs that predate the queue fields.
+The hourly legacy pass persists a timestamp/ID checkpoint only when it changes,
+so modern retry records cannot permanently block older jobs without cleanupAfter.
+It never advances a modern retry. See the [retention cost report and rollout](cloudence-retention-optimization.md).
 
 Keep cleanup enabled on a bounded pool of continuously running instances. Set
 `CLOUDENCE_RETENTION_WORKER_ENABLED=false` elsewhere when scaling the API pool.
@@ -45,7 +46,7 @@ physical delete and quota update commit. Report documents expire after seven day
 Firestore-backed API, upload and protected-link rate counters also have TTL policies
 so expired counters do not accumulate across accounts and source addresses.
 Single-field indexing is disabled for report payloads and cleanup/recovery dates;
-the required owner/shard composite indexes remain enabled.
+the required owner, due-date and compatibility shard composite indexes remain enabled.
 
 The log event `cloudence_retention_batch` includes processed/failed/skipped jobs,
 full pages, oldest due-job lag and batch duration. Monitor sustained full pages,
