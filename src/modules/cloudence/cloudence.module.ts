@@ -26,8 +26,6 @@ import { CloudenceLinksController, CloudencePublicLinksController } from './clou
 import { CloudenceReportCacheService } from './cloudence-report-cache.service';
 import { CloudencePlanEmailService } from './cloudence-plan-email.service';
 import { CloudenceStorageEmailService } from './cloudence-storage-email.service';
-import { CloudenceProOfferEmailService } from './cloudence-pro-offer-email.service';
-import { CloudenceProOfferWorker } from './cloudence-pro-offer-worker.service';
 
 @Module({
   imports: [
@@ -57,8 +55,6 @@ import { CloudenceProOfferWorker } from './cloudence-pro-offer-worker.service';
     CloudenceBillingService,
     CloudencePlanEmailService,
     CloudenceStorageEmailService,
-    CloudenceProOfferEmailService,
-    CloudenceProOfferWorker,
     GooglePlayPublisherService,
     StorageHealthService,
     CloudenceRetentionService,
