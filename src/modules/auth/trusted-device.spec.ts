@@ -12,7 +12,7 @@ import { trustedBrowserStatus } from './trusted-browser-status';
 // Exercise the real session and device-trust methods, replacing only external
 // Firebase/email dependencies. No emails or production requests are issued.
 function setup() {
-    process.env.AUTH_TRUSTED_DEVICE_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
+    process.env.AUTH_SESSION_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
     const uid = 'alice';
     const signed = generateDeviceToken();
     const token = signed.cookie;
