@@ -6,7 +6,7 @@ import { parseDeviceToken, trustedDeviceCookieName } from './trusted-device-toke
 
 type Data = Record<string, any>;
 export function trustedDeviceFixture() {
-  process.env.AUTH_TRUSTED_DEVICE_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
+  process.env.AUTH_SESSION_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
   const records = new Map<string, Data>();
   const user = { uid: 'alice', email: 'alice@example.test', emailVerified: true, disabled: false,
     tokensValidAfterTime: new Date(Date.now() - 60_000).toISOString(), multiFactor: { enrolledFactors: [] as unknown[] } };
