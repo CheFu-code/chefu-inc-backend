@@ -15,7 +15,7 @@ import { phoneContact } from './phone-contact';
 const logger = { log() {}, warn() {}, error() {} };
 const request: any = { ip: '127.0.0.1', headers: {}, cookies: {}, socket: {} };
 
-test('session reuse validates the cookie and returns its contact profile without writes', async () => {
+void test('session reuse validates the cookie and returns its contact profile without writes', async () => {
   const controller: any = Object.create(AuthSessionRoutes.prototype);
   const calls: unknown[][] = [];
   let decoded: any = { uid: 'uid', email: 'alice@example.test', email_verified: true };
@@ -42,7 +42,7 @@ test('session reuse validates the cookie and returns its contact profile without
   }
 });
 
-test('session reuse checks current admin roles without trusting session metadata', async () => {
+void test('session reuse checks current admin roles without trusting session metadata', async () => {
   const controller: any = Object.create(AuthSessionRoutes.prototype);
   let roles = ['user'];
   Object.assign(controller, {
@@ -56,7 +56,7 @@ test('session reuse checks current admin roles without trusting session metadata
   assert.deepEqual(await controller.getSessionStatus('admin', req, response()), { authenticated: true, ...phoneContact({}) });
 });
 
-test('OAuth authorization with a saved phone contact issues the registered PKCE code without a phone gate', async () => {
+void test('OAuth authorization with a saved phone contact issues the registered PKCE code without a phone gate', async () => {
   const service: any = Object.create(OAuthService.prototype);
   const codes: any[] = [];
   let revoked = false;
@@ -100,7 +100,7 @@ function response() {
   }) as any;
 }
 
-test('browser password sessions skip custom tokens; legacy login retains its response and rate limit', async t => {
+void test('browser password sessions skip custom tokens; legacy login retains its response and rate limit', async t => {
   const originalKey = process.env.FIREBASE_WEB_API_KEY;
   process.env.FIREBASE_WEB_API_KEY = 'test-key';
   t.after(() => {
@@ -170,14 +170,14 @@ function sessionSetup(app = 'root') {
   return { controller, auth, decoded, events, res, signIn: () => controller.createSession('Bearer test-id', app, request, res) };
 }
 
-test('ordinary sessions read the profile once, after persistence and fresh token verification', async () => {
+void test('ordinary sessions read the profile once, after persistence and fresh token verification', async () => {
   const state = sessionSetup();
   assert.equal((await state.signIn()).ok, true);
   assert.deepEqual(state.events, ['verify', 'cookie', 'sync', 'profile']);
   assert.equal(state.res.cookies.length, 2);
 });
 
-test('admin access still checks current roles before creating a session or writing profiles', async () => {
+void test('admin access still checks current roles before creating a session or writing profiles', async () => {
   const state = sessionSetup('admin');
   await assert.rejects(state.signIn(), (error: any) => error.getStatus() === 403);
   assert.deepEqual(state.events, ['verify', 'profile']);
@@ -185,14 +185,14 @@ test('admin access still checks current roles before creating a session or writi
   assert.ok(state.res.cookies.every((cookie: any[]) => cookie[1] === '' && cookie[2].maxAge === 0));
 });
 
-test('valid admins retain both role checks and the final fresh metadata read', async () => {
+void test('valid admins retain both role checks and the final fresh metadata read', async () => {
   const state = sessionSetup('admin');
   state.controller.getUserProfile = async () => { state.events.push('profile'); return { roles: ['admin'] }; };
   await state.signIn();
   assert.deepEqual(state.events, ['verify', 'profile', 'cookie', 'sync', 'profile']);
 });
 
-test('revoked, unverified, old-auth and failed profile writes never issue browser cookies', async () => {
+void test('revoked, unverified, old-auth and failed profile writes never issue browser cookies', async () => {
   for (const failure of ['revoked', 'unverified', 'old-auth', 'profile']) {
     const state = sessionSetup();
     if (failure === 'revoked') state.auth.verifyIdToken = async () => { throw new Error('revoked'); };
@@ -205,7 +205,7 @@ test('revoked, unverified, old-auth and failed profile writes never issue browse
   }
 });
 
-test('profile synchronization commits two merge writes atomically and awaits security activity', async () => {
+void test('profile synchronization commits two merge writes atomically and awaits security activity', async () => {
   for (const fail of [false, true]) {
     const events: string[] = [];
     const writes: any[] = [];
@@ -230,7 +230,7 @@ test('profile synchronization commits two merge writes atomically and awaits sec
   }
 });
 
-test('informational welcome email waits for a successful response; aborts and errors do not send it', async () => {
+void test('informational welcome email waits for a successful response; aborts and errors do not send it', async () => {
   for (const outcome of ['success', 'error', 'closed', 'destroyed']) {
     const res = response();
     let sent = 0;
@@ -256,14 +256,14 @@ test('informational welcome email waits for a successful response; aborts and er
   assert.equal(reported, failure);
 });
 
-test('timings preserve results and failures, exposing only stage names and durations', async () => {
+void test('timings preserve results and failures, exposing only stage names and durations', async () => {
   const res = response();
   assert.equal(await authStage(res, 'password', async () => 42), 42);
   await assert.rejects(authStage(res, 'verify_token', async () => { throw new Error('private detail'); }), /private detail/);
   assert.match(res.getHeader('Server-Timing'), /^password;dur=\d+\.\d, verify_token;dur=\d+\.\d$/);
 });
 
-test('welcome email uses a bounded request and a hashed per-account idempotency key without retries', async t => {
+void test('welcome email uses a bounded request and a hashed per-account idempotency key without retries', async t => {
   const service: any = new ResendService();
   service.getApiKey = () => 'test-key';
   service.logger = logger;
@@ -284,12 +284,15 @@ test('welcome email uses a bounded request and a hashed per-account idempotency 
   assert.equal(calls, 2, 'one request per call, no retry loop');
 });
 
-test('signup awaits verification, profile/session creation, challenge cleanup and audit before scheduling welcome', async () => {
+void test('signup stops reminders after verification and finishes session setup before scheduling welcome', async () => {
   const metadata = { registrationSource: 'web', registrationVersion: '0.1.0', deviceType: 'mobile', preferredLanguage: 'en', timezone: 'Africa/Johannesburg' };
   const events: string[] = [];
   const challenge: any = { codeHash: createHash('sha256').update('123456').digest('hex'), expiresAt: Timestamp.fromMillis(Date.now() + 60_000) };
   const db = {
-    collection: () => ({ doc: () => ({ set: async () => { events.push('suppression'); } }) }),
+    collection: () => ({ doc: () => ({
+      set: async () => { events.push('suppression'); },
+      delete: async () => { events.push('stop-reminders'); },
+    }) }),
     runTransaction: async (fn: any) => fn({
       get: async () => ({ exists: true, data: () => challenge, get: (key: string) => challenge[key] }),
       update: (_ref: unknown, data: any) => { Object.assign(challenge, data); events.push('claim'); },
@@ -313,13 +316,13 @@ test('signup awaits verification, profile/session creation, challenge cleanup an
   const res = response();
   const result = await controller.verifyEmailVerificationCode({ email: 'alice@example.test', code: '123456', password: 'test-password', displayName: 'Alice', metadata }, 'root', request, res);
   assert.equal(result.success, true);
-  assert.deepEqual(events, ['rate-limit', 'claim', 'user', 'suppression', 'session', 'cleanup', 'audit']);
+  assert.deepEqual(events, ['rate-limit', 'claim', 'user', 'stop-reminders', 'suppression', 'session', 'cleanup', 'audit']);
   res.emit('finish');
   await Promise.resolve();
   assert.equal(events.at(-1), 'welcome');
 });
 
-test('country updates only on a location change or after one day', () => {
+void test('country updates only on a location change or after one day', () => {
   const now = Date.parse('2026-10-31T00:00:00Z');
   assert.equal(shouldRefreshDetectedCountry(null, null, null, now), false);
   assert.equal(shouldRefreshDetectedCountry('ZA', 'ZA', new Date(now - 1000).toISOString(), now), false);
@@ -331,7 +334,7 @@ test('country updates only on a location change or after one day', () => {
   assert.equal(shouldRefreshDetectedCountry('ZA', 'ZA', new Date(now + 86400000).toISOString(), now), true);
 });
 
-test('/auth/me skips Firebase Auth lookup when the profile already has a phone', async () => {
+void test('/auth/me skips Firebase Auth lookup when the profile already has a phone', async () => {
   let lookups = 0;
   const controller: any = Object.create(AuthSessionRoutes.prototype);
   Object.assign(controller, {
@@ -349,7 +352,7 @@ test('/auth/me skips Firebase Auth lookup when the profile already has a phone',
   assert.equal(lookups, 0);
 });
 
-test('/auth/me never resurrects a removed phone from Firebase Authentication', async () => {
+void test('/auth/me never resurrects a removed phone from Firebase Authentication', async () => {
   const writes: unknown[] = [];
   let lookups = 0;
   const controller: any = Object.create(AuthSessionRoutes.prototype);
@@ -371,7 +374,7 @@ test('/auth/me never resurrects a removed phone from Firebase Authentication', a
   assert.deepEqual(writes, []);
 });
 
-test('/auth/me skips redundant writes but updates changed country using the existing read', async () => {
+void test('/auth/me skips redundant writes but updates changed country using the existing read', async () => {
   const writes: string[] = [];
   const profile = { phone: '+27111111111', fullname: 'Alice', detectedCountryCode: 'ZA', detectedCountrySource: 'cloudflare', detectedCountryUpdatedAt: new Date().toISOString() };
   const controller: any = Object.create(AuthSessionRoutes.prototype);
@@ -391,7 +394,7 @@ test('/auth/me skips redundant writes but updates changed country using the exis
   assert.equal(changed.profile.detectedCountryCode, 'GB');
 });
 
-test('trusted-device verification overlaps only the final profile read, never the required profile sync', async () => {
+void test('trusted-device verification overlaps only the final profile read, never the required profile sync', async () => {
   const state = sessionSetup();
   let completeTrust!: (value: boolean) => void;
   let trustStarted = false;
@@ -409,7 +412,7 @@ test('trusted-device verification overlaps only the final profile read, never th
   assert.equal(state.res.cookies.length, 2);
 });
 
-test('password and passkey session completion returns the saved contact from the existing profile load', async () => {
+void test('password and passkey session completion returns the saved contact from the existing profile load', async () => {
   const state = sessionSetup();
   let reads = 0;
   state.controller.getUserProfile = async () => {

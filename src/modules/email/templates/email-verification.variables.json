@@ -1,0 +1,42 @@
+[
+  {
+    "key": "USER_NAME",
+    "type": "string"
+  },
+  {
+    "key": "APP_NAME",
+    "type": "string"
+  },
+  {
+    "key": "YEAR",
+    "type": "string"
+  },
+  {
+    "key": "VERIFICATION_CODE",
+    "type": "string"
+  },
+  {
+    "key": "EXPIRES_IN",
+    "type": "string"
+  },
+  {
+    "key": "PREHEADER_TEXT",
+    "type": "string"
+  },
+  {
+    "key": "INTRO_TEXT",
+    "type": "string"
+  },
+  {
+    "key": "VERIFICATION_CONTENT",
+    "type": "string"
+  },
+  {
+    "key": "SECURITY_TITLE",
+    "type": "string"
+  },
+  {
+    "key": "SECURITY_TEXT",
+    "type": "string"
+  }
+]

@@ -58,6 +58,8 @@ export interface EmailVerificationData {
     code: string;
     expiresIn?: string;
     appName?: string;
+    reminderNumber?: 1 | 2 | 3;
+    idempotencyKey?: string;
 }
 
 export interface SignupWelcomeData {
