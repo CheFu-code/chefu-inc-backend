@@ -119,7 +119,7 @@ void test('production uses a host-only Secure HttpOnly cookie; old signing keys 
   assert.equal(cookie.options.secure, true);
   assert.equal(cookie.options.domain, undefined);
   const generated = generateDeviceToken();
-  process.env.AUTH_TRUSTED_DEVICE_SECRET = 'different-test-signing-key-32-characters';
+  process.env.AUTH_SESSION_SECRET = 'different-test-signing-key-32-characters';
   assert.equal(parseDeviceToken(generated.cookie), null);
 });
 
