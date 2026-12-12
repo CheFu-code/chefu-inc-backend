@@ -115,6 +115,8 @@ export class UserManagementService {
     const { gender: _gender, ...user } = this.presentUser(email, profile, auth);
     return {
       ...user,
+      photoURL: [profile.profilePicture, profile.avatarUrl, auth?.photoURL]
+        .find((value): value is string => typeof value === "string" && !!value.trim())?.trim() || null,
       phone: auth?.phoneNumber || null,
       providers: [...new Set(auth?.providerData.map((provider) => provider.providerId) || [])],
       mfaEnrolled: auth ? !!auth.multiFactor?.enrolledFactors.length : null,
