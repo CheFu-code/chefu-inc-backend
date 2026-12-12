@@ -12,7 +12,7 @@ export function verificationTemplateVariables(
     data: EmailVerificationData | AccountEmailVerificationData,
 ) {
     const isCode = 'code' in data;
-    const appName = isCode ? data.appName || 'Chefu Technologies' : 'Chefu Technologies';
+    const appName = data.appName || 'Chefu Technologies';
     const userName = data.userName || data.email.split('@')[0] || 'there';
     const expiresIn = isCode ? data.expiresIn || '10 minutes' : '';
     let content: string;

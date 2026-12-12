@@ -18,6 +18,7 @@ import { sharedGender } from '../auth/shared-profile';
 import { ManagementReadCache } from './management-read-cache';
 import { managementCount, managementStage } from './management-performance';
 import type { VerifiedAdminProfile } from './user-management.guard';
+import { ResendService } from '../email/resend.service';
 
 export function pageSize(value?: string) {
   if (value !== undefined && typeof value !== "string")
@@ -47,6 +48,8 @@ export class UserManagementService {
     private readonly firebase: FirebaseAdminService,
     @Inject(SecurityEventsService)
     private readonly security: SecurityEventsService,
+    @Inject(ResendService)
+    private readonly resend: ResendService,
   ) {}
 
   async session(actor: AuthenticatedUser, verified?: VerifiedAdminProfile) {
@@ -79,7 +82,7 @@ export class UserManagementService {
       .db()
       .collection("users")
       .orderBy(FieldPath.documentId())
-      .select("fullname", "roles", "apps", "country", "countryCode", "countryName", "detectedCountryCode", "createdAt", ...(input.view === "directory" ? [] : ["gender", "lastLoginAt"]));
+      .select("fullname", "roles", "apps", "country", "countryCode", "countryName", "detectedCountryCode", "createdAt", "accountStatus", ...(input.view === "directory" ? [] : ["gender", "lastLoginAt"]));
     if (search)
       base = base
         .where(FieldPath.documentId(), ">=", search)
@@ -226,6 +229,38 @@ export class UserManagementService {
     return { ok: true };
   }
 
+  async sendVerificationEmail(uid: string, actor: AuthenticatedUser) {
+    if (!uid || uid.length > 128 || uid.includes("/"))
+      throw new BadRequestException("Invalid user ID.");
+    if (uid === actor.uid)
+      throw new ForbiddenException("You cannot send a verification email to your own account.");
+    const auth = this.firebase.auth();
+    const target = await auth.getUser(uid);
+    if (!target.email)
+      throw new BadRequestException("This account has no email address.");
+    if (target.emailVerified)
+      return { sent: false, verified: true };
+    const profile = await this.firebase.db().collection("users").doc(target.email.toLowerCase()).get();
+    if (!profile.exists)
+      throw new NotFoundException("User profile not found.");
+    const apps = managedApps(profile.data()?.apps);
+    const oldestApp = apps.reduce<(typeof apps)[number] | undefined>((oldest, app) => {
+      if (!oldest) return app;
+      if (!oldest.firstSeenAt) return app;
+      if (!app.firstSeenAt) return oldest;
+      return Date.parse(app.firstSeenAt) < Date.parse(oldest.firstSeenAt) ? app : oldest;
+    }, undefined);
+    const appName = oldestApp?.name || "Chefu Technologies";
+    const verificationUrl = await auth.generateEmailVerificationLink(target.email);
+    await this.resend.sendAccountEmailVerification({
+      email: target.email,
+      userName: target.displayName || target.email.split("@")[0],
+      verificationUrl,
+      appName,
+    });
+    return { sent: true, verified: false };
+  }
+
   async audit(cursor?: string, target?: string) {
     const email = target === undefined ? undefined : this.targetEmail(target);
     if (cursor !== undefined && typeof cursor !== "string")
@@ -279,7 +314,9 @@ export class UserManagementService {
       country: managedCountry(profile),
       gender: compact ? undefined : sharedGender(profile.gender) ?? null,
       verified: auth?.emailVerified ?? false,
-      status: !auth
+      status: profile.accountStatus === "deleted"
+        ? "Deleted"
+        : !auth
         ? "Unavailable"
         : auth.disabled
           ? "Suspended"

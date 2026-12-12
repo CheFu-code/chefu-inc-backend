@@ -6,6 +6,7 @@ import type { ExecutionContext } from "@nestjs/common";
 import { validate } from "class-validator";
 import type { FirebaseAdminService } from "../firebase-admin/firebase-admin.service";
 import type { SecurityEventsService } from "../auth/security-events.service";
+import type { ResendService } from "../email/resend.service";
 import { AuthGuard } from "../auth/auth.guard";
 import { UserManagementGuard } from "./user-management.guard";
 import { UserManagementController } from "./user-management.controller";
@@ -38,6 +39,7 @@ test("admin session includes the profile photo or null when unavailable", async 
       }),
     } as unknown as FirebaseAdminService,
     {} as SecurityEventsService,
+    {} as ResendService,
   );
 
   assert.deepEqual(await service.session(actor), {
@@ -90,6 +92,7 @@ test("pagination and date ranges reject invalid and oversized inputs", async () 
   const service = new UserManagementService(
     {} as FirebaseAdminService,
     {} as SecurityEventsService,
+    {} as ResendService,
   );
   assert.throws(() => service.summary("999"));
   await assert.rejects(service.list({ cursor: "../users" }), /Invalid cursor/);
@@ -109,13 +112,65 @@ test("role edits preserve independent product permissions", () => {
   );
 });
 
+test("verification reminders use the target's oldest saved app", async () => {
+  let emailData: unknown;
+  const firebase = {
+    auth: () => ({
+      getUser: async () => ({
+        uid: "target",
+        email: "target@example.test",
+        displayName: "Target",
+        emailVerified: false,
+      }),
+      generateEmailVerificationLink: async () => "https://example.test/verify?mode=verifyEmail&oobCode=one-time-code",
+    }),
+    db: () => ({
+      collection: () => ({
+        doc: () => ({
+          get: async () => ({
+            exists: true,
+            data: () => ({
+              apps: {
+                cloudence: { enabled: true, firstSeenAt: "2024-01-01T00:00:00Z" },
+                shopyethu: { enabled: true, firstSeenAt: "2025-01-01T00:00:00Z" },
+              },
+            }),
+          }),
+        }),
+      }),
+    }),
+  } as unknown as FirebaseAdminService;
+  const resend = {
+    sendAccountEmailVerification: async (data: unknown) => {
+      emailData = data;
+    },
+  } as unknown as ResendService;
+  const service = new UserManagementService(
+    firebase,
+    {} as SecurityEventsService,
+    resend,
+  );
+
+  assert.deepEqual(
+    await service.sendVerificationEmail("target", actor),
+    { sent: true, verified: false },
+  );
+  assert.deepEqual(emailData, {
+    email: "target@example.test",
+    userName: "Target",
+    verificationUrl: "https://example.test/verify?mode=verifyEmail&oobCode=one-time-code",
+    appName: "Cloudence",
+  });
+});
+
 test("user pages join only the requested profiles to Auth and return a stable cursor", async () => {
-  const docs = ["a@example.test", "b@example.test", "c@example.test"].map(
+  const docs = ["a@example.test", "b@example.test", "c@example.test", "d@example.test"].map(
     (id) => ({
       id,
       data: () => ({
         fullname: id,
         roles: ["user"],
+        ...(id === "d@example.test" ? { accountStatus: "deleted" } : {}),
         countryCode: 'ZA',
         gender: id === 'a@example.test' ? ' Non-binary ' : null,
         apps: { cloudence: { enabled: true, lastSeenAt: '2026-11-22T10:00:00Z' } },
@@ -154,7 +209,7 @@ test("user pages join only the requested profiles to Auth and return a stable cu
         authLookups.push(keys.map((key) => key.email));
         return {
           users: keys
-            .filter((key) => key.email !== "c@example.test")
+            .filter((key) => !["c@example.test", "d@example.test"].includes(key.email))
             .map((key) => ({
               email: key.email,
               uid: key.email,
@@ -169,9 +224,10 @@ test("user pages join only the requested profiles to Auth and return a stable cu
   const service = new UserManagementService(
     firebase,
     {} as SecurityEventsService,
+    {} as ResendService,
   );
   const first = await service.list({ limit: "2" });
-  assert.equal(first.total, 3);
+  assert.equal(first.total, 4);
   assert.equal(first.nextCursor, "b@example.test");
   assert.equal(countCalls, 1);
   assert.deepEqual(
@@ -190,8 +246,12 @@ test("user pages join only the requested profiles to Auth and return a stable cu
   assert.equal(second.nextCursor, null);
   assert.equal(second.total, null);
   assert.equal(countCalls, 1);
-  assert.equal(second.users[0].status, "Unavailable");
+  assert.deepEqual(
+    second.users.map((user) => user.status),
+    ["Unavailable", "Deleted"],
+  );
   assert.equal(second.users[0].uid, null);
+  assert.equal(second.users[1].uid, null);
   await service.list({ limit: "2" });
   assert.equal(countCalls, 1, "repeated initial pages reuse the bounded total aggregate");
   await service.list({ limit: "2" }, "another-admin");
@@ -203,6 +263,7 @@ test("user pages join only the requested profiles to Auth and return a stable cu
   assert.equal(lean.includes('"gender"'), false);
   assert.equal(lean.includes('"lastSeenAt"'), false);
   assert.ok(projected.includes("countryCode"));
+  assert.ok(projected.includes("accountStatus"));
   assert.equal(projected.includes("privateValue"), false);
   await assert.rejects(service.list({ view: "everything" }), /Invalid users view/);
 
@@ -291,7 +352,7 @@ function mutationService(failRevoke = false) {
     publishSubjectRevocation: async (value: unknown) =>
       calls.push({ operation: "security-event", value }),
   } as unknown as SecurityEventsService;
-  return { service: new UserManagementService(firebase, security), calls };
+  return { service: new UserManagementService(firebase, security, {} as ResendService), calls };
 }
 
 test("own access cannot be changed and empty changes have no side effects", async () => {

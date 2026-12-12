@@ -24,6 +24,7 @@ void test('signup uses a code and account verification uses a link in the same t
     await service.sendAccountEmailVerification({
         email: 'alice@example.test', userName: 'Alice',
         verificationUrl: 'https://example.test/verify?mode=verifyEmail&oobCode=one-time-code',
+        appName: 'Cloudence',
     });
 
     for (const request of requests) {
@@ -45,6 +46,8 @@ void test('signup uses a code and account verification uses a link in the same t
     assert.match(linkEmail, /href="https:\/\/example.test\/verify\?mode=verifyEmail&amp;oobCode=one-time-code"/);
     assert.match(linkEmail, /Verify email address<\/a>/);
     assert.equal(requests[1].template.variables.SECURITY_TITLE, 'Keep this link private');
+    assert.equal(requests[1].template.variables.APP_NAME, 'Cloudence');
+    assert.equal(requests[1].subject, 'Verify your Cloudence account email');
     assert.doesNotMatch(linkEmail, /Your verification code|This code expires|Enter the code|123456/);
 });
 

@@ -73,6 +73,7 @@ export interface AccountEmailVerificationData {
     email: string;
     userName?: string;
     verificationUrl: string;
+    appName?: string;
 }
 
 export interface AccountDeletionConfirmationData {

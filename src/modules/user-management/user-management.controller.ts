@@ -3,8 +3,10 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
   Param,
   Patch,
+  Post,
   Query,
   Req,
   UseGuards,
@@ -60,6 +62,16 @@ export class UserManagementController {
     @Req() request: AdminRequest,
   ) {
     return this.service.update(uid, body, request.user);
+  }
+
+  @Post("users/:uid/verification-email")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  sendVerificationEmail(
+    @Param("uid") uid: string,
+    @Req() request: AdminRequest,
+  ) {
+    return this.service.sendVerificationEmail(uid, request.user);
   }
 
   @Get("audit")

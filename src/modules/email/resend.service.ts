@@ -145,6 +145,7 @@ export class ResendService extends ResendNotifications {
 
     async sendAccountEmailVerification(data: AccountEmailVerificationData): Promise<void> {
         const apiKey = this.getApiKey();
+        const appName = data.appName || "Chefu Technologies";
         const response = await fetch(this.RESEND_API_URL, {
             method: "POST",
             headers: {
@@ -154,7 +155,7 @@ export class ResendService extends ResendNotifications {
             body: JSON.stringify({
                 from: "Chefu Technologies <notifications@chefu.co.za>",
                 to: [data.email],
-                subject: "Verify your Chefu Technologies account email",
+                subject: `Verify your ${appName} account email`,
                 template: {
                     id: this.accountEmailVerificationTemplateId,
                     variables: verificationTemplateVariables(data),

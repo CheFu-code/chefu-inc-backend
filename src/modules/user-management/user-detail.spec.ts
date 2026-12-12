@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FirebaseAdminService } from "../firebase-admin/firebase-admin.service";
 import type { SecurityEventsService } from "../auth/security-events.service";
+import type { ResendService } from "../email/resend.service";
 import { UserManagementService } from "./user-management.service";
 
 function fixture() {
@@ -29,7 +30,7 @@ function fixture() {
     } }),
   } as unknown as FirebaseAdminService;
   return {
-    service: new UserManagementService(firebase, {} as SecurityEventsService), calls,
+    service: new UserManagementService(firebase, {} as SecurityEventsService, {} as ResendService), calls,
     failAuth: (error: unknown) => { authError = error; },
     missing: () => { exists = false; },
   };
@@ -78,7 +79,7 @@ test("targeted audit uses an equality index, bounds reads, and rejects another a
     get: async () => ({ docs: [] }),
     doc: () => ({ get: async () => ({ exists: true, data: () => ({ target: "other@example.test" }) }) }),
   };
-  const service = new UserManagementService({ db: () => ({ collection: () => query }) } as unknown as FirebaseAdminService, {} as SecurityEventsService);
+  const service = new UserManagementService({ db: () => ({ collection: () => query }) } as unknown as FirebaseAdminService, {} as SecurityEventsService, {} as ResendService);
   assert.deepEqual(await service.audit(undefined, "User@example.test"), { events: [], nextCursor: null });
   assert.deepEqual(calls, [["target", "==", "user@example.test"], 26]);
   await assert.rejects(service.audit("otherCursor", "user@example.test"), /no longer exists in this view/);
@@ -97,7 +98,7 @@ test("profile and authentication lookups start concurrently with no duplicate re
     } }) }) }),
     auth: () => ({ getUserByEmail: () => { calls.push("auth"); return authRead; } }),
   } as unknown as FirebaseAdminService;
-  const service = new UserManagementService(firebase, {} as SecurityEventsService);
+  const service = new UserManagementService(firebase, {} as SecurityEventsService, {} as ResendService);
   const result = service.detail("user@example.test");
   assert.deepEqual(calls, ["profile", "auth"]);
   releaseProfile({ exists: true, data: () => ({ fullname: "A User" }) });
@@ -110,7 +111,7 @@ test("session reuses only the matching identity verified by this request's guard
   let reads = 0;
   const service = new UserManagementService({ auth: () => ({ getUser: async () => {
     reads++; return { displayName: "Fresh", photoURL: null };
-  } }) } as unknown as FirebaseAdminService, {} as SecurityEventsService);
+  } }) } as unknown as FirebaseAdminService, {} as SecurityEventsService, {} as ResendService);
   const actor = { uid: "admin", email: "admin@example.test", roles: ["admin"] };
   const reused = await service.session(actor, { uid: "admin", displayName: "Verified" });
   assert.equal(reused.name, "Verified");
