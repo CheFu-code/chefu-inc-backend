@@ -385,3 +385,23 @@ test("summary calculates real UTC intervals and uses aggregates without scanning
     2,
   );
 });
+
+
+test("session-only revocation is audited without changing status or roles", async () => {
+  const { service, calls } = mutationService();
+  await service.update("target", { revokeSessions: true }, actor);
+  assert.deepEqual(calls.map((call) => call.operation),
+    ["audit-start", "revoke", "security-event", "audit-end"]);
+  assert.equal((calls[2].value as { reason: string }).reason, "admin_sessions_revoked");
+  await assert.rejects(service.update(actor.uid, { revokeSessions: true }, actor), /own access/);
+  const failed = mutationService(true);
+  await assert.rejects(failed.service.update("target", { revokeSessions: true }, actor), /revocation unavailable/);
+  assert.equal((failed.calls.at(-1)!.value as { outcome: string }).outcome, "failed");
+});
+
+test("session revocation rejects false, null, strings and accepts true", async () => {
+  for (const value of [false, null, "true", 1]) {
+    assert.equal((await validate(Object.assign(new UpdateManagedUserDto(), { revokeSessions: value }))).length, 1);
+  }
+  assert.equal((await validate(Object.assign(new UpdateManagedUserDto(), { revokeSessions: true }))).length, 0);
+});

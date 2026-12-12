@@ -35,6 +35,12 @@ export class UserManagementController {
     return this.service.list({ limit, cursor, search });
   }
 
+  @Get("users/detail")
+  @Header("Cache-Control", "private, no-store")
+  detail(@Query("email") email?: string) {
+    return this.service.detail(email);
+  }
+
   @Get("summary")
   @Header("Cache-Control", "private, no-store")
   summary(@Query("days") days?: string) {
@@ -53,7 +59,7 @@ export class UserManagementController {
 
   @Get("audit")
   @Header("Cache-Control", "private, no-store")
-  audit(@Query("cursor") cursor?: string) {
-    return this.service.audit(cursor);
+  audit(@Query("cursor") cursor?: string, @Query("target") target?: string) {
+    return this.service.audit(cursor, target);
   }
 }

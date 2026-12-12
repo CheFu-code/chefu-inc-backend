@@ -6,6 +6,10 @@ export class UpdateManagedUserDto {
   disabled?: boolean;
 
   @ValidateIf((_object, value) => value !== undefined)
+  @IsIn([true])
+  revokeSessions?: true;
+
+  @ValidateIf((_object, value) => value !== undefined)
   @IsIn(["user", "admin", "moderator", "support"])
   role?: "user" | "admin" | "moderator" | "support";
 }

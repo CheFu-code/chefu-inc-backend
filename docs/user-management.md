@@ -53,3 +53,29 @@ through the local Account app; production-domain cookies are not sent to localho
 Validate with `npm run typecheck`, `npm run build`, and
 `node --import tsx --test src/modules/user-management/user-management.spec.ts`.
 Tests use isolated adapters and never connect to production Firebase.
+
+
+## User account workspace
+
+The console links each row to `/users/<encoded-email>`, including profiles with
+missing authentication accounts. The detail page skips analytics queries and
+loads history only when its tab is opened. Existing account-scoped caching is
+used; there is no polling or full collection scan.
+
+- `GET /users/detail?email=<exact-email>`: one central profile document plus an
+  exact Firebase Auth email lookup. Returns allowlisted identity, timestamps,
+  provider IDs, Firebase MFA enrollment, app connections and status. Missing Auth
+  records remain inspectable; provider failures are surfaced rather than treated
+  as missing users. Gender, credentials, tokens and raw claims are not returned.
+- `GET /audit?target=<exact-email>&cursor=<event-id>`: the same audit pagination
+  filtered by target, limited to 25 events (+1 lookahead). A cursor from another
+  target is rejected. Deploy the `user_management_audit` composite index in
+  `firestore.indexes.json` before using targeted history.
+- `PATCH /users/:uid` also accepts `{ revokeSessions: true }` to revoke Firebase
+  sessions and publish subject revocation without changing role or status. The
+  attempt and outcome are audited, and own-account changes remain forbidden.
+
+Deploy the API changes and Firestore index together with the console. Profile
+refresh invalidates only that profile and its first history page. Mutations use
+existing cache invalidation and reread the profile; analytics are not fetched.
+No outbound emails are sent by the new controls.

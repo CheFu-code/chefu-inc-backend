@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  NotFoundException,
 } from "@nestjs/common";
 import type { UserRecord } from "firebase-admin/auth";
 import { FieldPath, FieldValue } from "firebase-admin/firestore";
@@ -102,6 +103,35 @@ export class UserManagementService {
     };
   }
 
+  async detail(input?: string) {
+    const email = this.targetEmail(input);
+    const snapshot = await this.firebase.db().collection("users").doc(email).get();
+    if (!snapshot.exists) throw new NotFoundException("User profile not found.");
+    const profile = snapshot.data()!;
+    const auth = await this.firebase.auth().getUserByEmail(email).catch((error) => {
+      if (error.code === "auth/user-not-found") return undefined;
+      throw error;
+    });
+    const { gender: _gender, ...user } = this.presentUser(email, profile, auth);
+    return {
+      ...user,
+      phone: auth?.phoneNumber || null,
+      providers: [...new Set(auth?.providerData.map((provider) => provider.providerId) || [])],
+      mfaEnrolled: auth ? !!auth.multiFactor?.enrolledFactors.length : null,
+      authLastSignInAt: iso(auth?.metadata.lastSignInTime),
+      lastRefreshAt: iso(auth?.metadata.lastRefreshTime),
+      sessionsValidAfter: iso(auth?.tokensValidAfterTime),
+      updatedAt: iso(profile.updatedAt),
+    };
+  }
+
+  private targetEmail(input?: string) {
+    if (typeof input !== "string" || input.length > 254 ||
+        !/^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(input.trim()))
+      throw new BadRequestException("Invalid account email.");
+    return input.trim().toLowerCase();
+  }
+
   summary(days: string = "30") {
     if (typeof days !== "string")
       throw new BadRequestException("Invalid date range.");
@@ -122,7 +152,7 @@ export class UserManagementService {
       throw new ForbiddenException(
         "You cannot change your own access from user management.",
       );
-    if (change.disabled === undefined && change.role === undefined)
+    if (change.disabled === undefined && change.role === undefined && change.revokeSessions !== true)
       throw new BadRequestException("No account changes supplied.");
     const auth = this.firebase.auth();
     const target = await auth.getUser(uid);
@@ -157,13 +187,13 @@ export class UserManagementService {
       }
       if (change.disabled !== undefined)
         await auth.updateUser(uid, { disabled: change.disabled });
-      if (change.role !== undefined || change.disabled === true) {
+      if (change.role !== undefined || change.disabled === true || change.revokeSessions === true) {
         await auth.revokeRefreshTokens(uid);
         await this.security.publishSubjectRevocation({
           uid,
           email: target.email,
           actor: actor.uid,
-          reason: change.disabled ? "admin_suspended" : "admin_role_changed",
+          reason: change.disabled ? "admin_suspended" : change.role ? "admin_role_changed" : "admin_sessions_revoked",
         });
       }
       await audit.update({
@@ -180,14 +210,14 @@ export class UserManagementService {
     return { ok: true };
   }
 
-  async audit(cursor?: string) {
+  async audit(cursor?: string, target?: string) {
+    const email = target === undefined ? undefined : this.targetEmail(target);
     if (cursor !== undefined && typeof cursor !== "string")
       throw new BadRequestException("Invalid audit cursor.");
     if (cursor && !/^[A-Za-z0-9]{1,128}$/.test(cursor))
       throw new BadRequestException("Invalid audit cursor.");
-    let query = this.firebase
-      .db()
-      .collection("user_management_audit")
+    const collection = this.firebase.db().collection("user_management_audit");
+    let query = (email ? collection.where("target", "==", email) : collection)
       .orderBy("createdAt", "desc")
       .orderBy(FieldPath.documentId(), "desc");
     if (cursor) {
@@ -196,8 +226,8 @@ export class UserManagementService {
         .collection("user_management_audit")
         .doc(cursor)
         .get();
-      if (!snapshot.exists)
-        throw new BadRequestException("Audit cursor no longer exists.");
+      if (!snapshot.exists || (email && snapshot.data()?.target !== email))
+        throw new BadRequestException("Audit cursor no longer exists in this view.");
       query = query.startAfter(snapshot);
     }
     const snapshot = await query.limit(26).get();
