@@ -11,7 +11,8 @@ import type { AuthenticatedUser } from "../auth/authenticated-user";
 import { readAuthUserProfile } from "../auth/auth-user-profile";
 import { FirebaseAdminService } from "../firebase-admin/firebase-admin.service";
 
-export type AdminRequest = Request & { user: AuthenticatedUser };
+export type VerifiedAdminProfile = { uid: string; displayName?: string; photoURL?: string };
+export type AdminRequest = Request & { user: AuthenticatedUser; verifiedAdmin?: VerifiedAdminProfile };
 
 @Injectable()
 export class UserManagementGuard implements CanActivate {
@@ -39,6 +40,8 @@ export class UserManagementGuard implements CanActivate {
       throw new ForbiddenException("CheFu administrator access required.");
     }
     request.user = { ...request.user, roles };
+    // Request-local reuse only; never persist this as an authorization cache.
+    request.verifiedAdmin = { uid: request.user.uid, displayName: account.displayName, photoURL: account.photoURL };
     return true;
   }
 }

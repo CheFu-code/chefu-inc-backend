@@ -49,6 +49,7 @@ export function configureCors(
       } else callback(new ForbiddenException('Origin is not allowed by CORS.'), false);
     },
     credentials: true,
+    exposedHeaders: ['Server-Timing', 'Content-Length'],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',

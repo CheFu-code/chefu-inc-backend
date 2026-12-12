@@ -20,6 +20,10 @@ request, regardless of signed session metadata.
   missing values are returned as `null` and never inferred.
   `country` contains the saved country name/code, or a detected-country fallback
   explicitly marked with `source: detected`. Missing country data returns null.
+  The optional `view=directory` response omits gender, last login and nested app
+  activity timestamps. The default response above remains backward compatible.
+  Both views project only required profile fields and batch Auth lookups for the
+  returned page. The extra lookahead document is never joined to Auth.
 - `GET /summary?days=7|30|90`: Firestore aggregate counts and UTC registration
   intervals. Active means `lastLoginAt` within 30 days. New means `createdAt`
   within 30 days. Accounts with no historical timestamp are included in total,
@@ -44,14 +48,14 @@ the backend CORS/CSRF allowlist. Deploy both the API and CheFu Account changes
 to enable the admin host; changing only this console does not update either
 service's production allowlist.
 
-Local development: API `:4000`, CheFu Account `:3001`, console `:3000`. Set the
-console's `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_ACCOUNT_APP_URL` accordingly.
-Add both frontend origins to backend `FRONTEND_ORIGINS`, and use local cookie
-settings (no production cookie domain, HTTP-compatible secure setting). Sign in
-through the local Account app; production-domain cookies are not sent to localhost.
+The current console uses the production API and Account URLs in `lib/admin-api.ts`.
+Local browser performance tests intercept those requests with fixtures and do not
+use production credentials. For an actual local API/Account stack, configure the
+console URLs as well as backend `FRONTEND_ORIGINS` and local cookie settings;
+production-domain cookies are not sent to localhost.
 
 Validate with `npm run typecheck`, `npm run build`, and
-`node --import tsx --test src/modules/user-management/user-management.spec.ts`.
+`npm run test:user-management`.
 Tests use isolated adapters and never connect to production Firebase.
 
 
@@ -79,3 +83,31 @@ Deploy the API changes and Firestore index together with the console. Profile
 refresh invalidates only that profile and its first history page. Mutations use
 existing cache invalidation and reread the profile; analytics are not fetched.
 No outbound emails are sent by the new controls.
+
+## Bounded performance caches
+
+The API coalesces totals and summaries in a 64-entry, per-process cache for
+30 seconds, keyed by administrator identity and range. Fresh authorization guards
+run before using it. Successful and partially failed user mutations clear this
+instance's aggregate cache. Other instances and changes from other products can
+remain stale until the TTL expires; there is no shared Redis or cache-maintenance
+Firestore write. Profile/detail responses and permissions are not cached here.
+
+`GET /session` reuses the allowlisted profile already freshly verified by its
+guard in this request, provided the UID matches. No settled permission cache or
+authorization bypass is introduced. Private HTTP responses remain `no-store`;
+existing compression remains enabled.
+
+The console uses timestamped, account-scoped memory/IndexedDB query snapshots.
+Usable cached data stays visible during read-triggered background refresh, with
+no polling. Mutations invalidate user lists, the affected detail, summaries and
+global/target history while retaining unrelated app/detail entries. A mutation
+keeps its initiating identity across account switching. Security controls show
+immediate pending feedback and reconcile confirmed values from the server.
+
+`Server-Timing` reports handler duration, excluding guards. Process-local
+`managementDiagnostics()` exposes numeric stage/cache counters and reported
+response sizes without identifiers; these are not Firebase billing measurements.
+Run `node --import tsx scripts/user-management-benchmark.ts` for the bounded,
+synthetic database adapter benchmark. See the console's
+`docs/performance-report.md` for measured results, caveats and browser checks.

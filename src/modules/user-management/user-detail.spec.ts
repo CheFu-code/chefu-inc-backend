@@ -83,3 +83,39 @@ test("targeted audit uses an equality index, bounds reads, and rejects another a
   assert.deepEqual(calls, [["target", "==", "user@example.test"], 26]);
   await assert.rejects(service.audit("otherCursor", "user@example.test"), /no longer exists in this view/);
 });
+
+
+test("profile and authentication lookups start concurrently with no duplicate reads", async () => {
+  const calls: string[] = [];
+  let releaseProfile!: (value: unknown) => void;
+  let releaseAuth!: (value: unknown) => void;
+  const profileRead = new Promise((resolve) => { releaseProfile = resolve; });
+  const authRead = new Promise((resolve) => { releaseAuth = resolve; });
+  const firebase = {
+    db: () => ({ collection: () => ({ doc: () => ({ get: () => {
+      calls.push("profile"); return profileRead;
+    } }) }) }),
+    auth: () => ({ getUserByEmail: () => { calls.push("auth"); return authRead; } }),
+  } as unknown as FirebaseAdminService;
+  const service = new UserManagementService(firebase, {} as SecurityEventsService);
+  const result = service.detail("user@example.test");
+  assert.deepEqual(calls, ["profile", "auth"]);
+  releaseProfile({ exists: true, data: () => ({ fullname: "A User" }) });
+  releaseAuth({ uid: "target", metadata: {}, providerData: [] });
+  assert.equal((await result).name, "A User");
+  assert.equal(calls.length, 2);
+});
+
+test("session reuses only the matching identity verified by this request's guard", async () => {
+  let reads = 0;
+  const service = new UserManagementService({ auth: () => ({ getUser: async () => {
+    reads++; return { displayName: "Fresh", photoURL: null };
+  } }) } as unknown as FirebaseAdminService, {} as SecurityEventsService);
+  const actor = { uid: "admin", email: "admin@example.test", roles: ["admin"] };
+  const reused = await service.session(actor, { uid: "admin", displayName: "Verified" });
+  assert.equal(reused.name, "Verified");
+  assert.equal(reads, 0);
+  const fresh = await service.session(actor, { uid: "other", displayName: "Wrong account" });
+  assert.equal(fresh.name, "Fresh");
+  assert.equal(reads, 1);
+});

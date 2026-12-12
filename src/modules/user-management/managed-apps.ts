@@ -1,6 +1,6 @@
 import { CHEFU_APPS } from "../apps/app-registry";
 
-export function managedApps(value: unknown) {
+export function managedApps(value: unknown, detailed = true) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   return Object.entries(value)
     .flatMap(([id, raw]) => {
@@ -12,8 +12,8 @@ export function managedApps(value: unknown) {
           name:
             CHEFU_APPS.find((registered) => registered.id === id)?.name || id,
           enabled: app.enabled !== false,
-          firstSeenAt: appDate(app.firstSeenAt),
-          lastSeenAt: appDate(app.lastSeenAt),
+          firstSeenAt: detailed ? appDate(app.firstSeenAt) : undefined,
+          lastSeenAt: detailed ? appDate(app.lastSeenAt) : undefined,
         },
       ];
     })

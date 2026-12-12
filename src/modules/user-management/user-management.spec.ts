@@ -126,8 +126,10 @@ test("user pages join only the requested profiles to Auth and return a stable cu
   let maximum = 0;
   let countCalls = 0;
   let after = "";
+  let projected: string[] = [];
   const query = {
-    orderBy: () => query,
+    orderBy: () => { after = ""; return query; },
+    select: (...fields: string[]) => { projected = fields; return query; },
     startAfter: (value: string) => {
       after = value;
       return query;
@@ -190,6 +192,20 @@ test("user pages join only the requested profiles to Auth and return a stable cu
   assert.equal(countCalls, 1);
   assert.equal(second.users[0].status, "Unavailable");
   assert.equal(second.users[0].uid, null);
+  await service.list({ limit: "2" });
+  assert.equal(countCalls, 1, "repeated initial pages reuse the bounded total aggregate");
+  await service.list({ limit: "2" }, "another-admin");
+  assert.equal(countCalls, 2, "aggregate cache is scoped to the administrator");
+  const compact = await service.list({ limit: "2", view: "directory" });
+  const legacy = JSON.stringify(first.users);
+  const lean = JSON.stringify(compact.users);
+  assert.ok(lean.length < legacy.length);
+  assert.equal(lean.includes('"gender"'), false);
+  assert.equal(lean.includes('"lastSeenAt"'), false);
+  assert.ok(projected.includes("countryCode"));
+  assert.equal(projected.includes("privateValue"), false);
+  await assert.rejects(service.list({ view: "everything" }), /Invalid users view/);
+
 });
 
 test("mutation validation rejects string flags and arbitrary roles", async () => {

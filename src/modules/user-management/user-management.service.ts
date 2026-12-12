@@ -15,6 +15,9 @@ import { userManagementSummary } from "./user-management.summary";
 import { managedApps } from './managed-apps';
 import { managedCountry } from './managed-country';
 import { sharedGender } from '../auth/shared-profile';
+import { ManagementReadCache } from './management-read-cache';
+import { managementCount, managementStage } from './management-performance';
+import type { VerifiedAdminProfile } from './user-management.guard';
 
 export function pageSize(value?: string) {
   if (value !== undefined && typeof value !== "string")
@@ -38,6 +41,7 @@ export function managedRoles(existing: unknown, role: string) {
 
 @Injectable()
 export class UserManagementService {
+  private readonly aggregateCache = new ManagementReadCache();
   constructor(
     @Inject(FirebaseAdminService)
     private readonly firebase: FirebaseAdminService,
@@ -45,8 +49,8 @@ export class UserManagementService {
     private readonly security: SecurityEventsService,
   ) {}
 
-  async session(actor: AuthenticatedUser) {
-    const record = await this.firebase.auth().getUser(actor.uid);
+  async session(actor: AuthenticatedUser, verified?: VerifiedAdminProfile) {
+    const record = verified?.uid === actor.uid ? verified : await this.firebase.auth().getUser(actor.uid);
     return {
       uid: actor.uid,
       email: actor.email,
@@ -56,13 +60,14 @@ export class UserManagementService {
     };
   }
 
-  async list(input: { limit?: string; cursor?: string; search?: string }) {
+  async list(input: { limit?: string; cursor?: string; search?: string; view?: string }, actorUid = "internal") {
     const limit = pageSize(input.limit);
     if (input.search !== undefined && typeof input.search !== "string")
       throw new BadRequestException("Invalid email search.");
     if (input.cursor !== undefined && typeof input.cursor !== "string")
       throw new BadRequestException("Invalid cursor.");
     const search = (input.search || "").trim().toLowerCase();
+    if (input.view !== undefined && input.view !== "directory") throw new BadRequestException("Invalid users view.");
     if (search.length > 254 || search.includes("/"))
       throw new BadRequestException("Invalid email search.");
     if (
@@ -73,45 +78,52 @@ export class UserManagementService {
     let base = this.firebase
       .db()
       .collection("users")
-      .orderBy(FieldPath.documentId());
+      .orderBy(FieldPath.documentId())
+      .select("fullname", "roles", "apps", "country", "countryCode", "countryName", "detectedCountryCode", "createdAt", ...(input.view === "directory" ? [] : ["gender", "lastLoginAt"]));
     if (search)
       base = base
         .where(FieldPath.documentId(), ">=", search)
         .where(FieldPath.documentId(), "<=", `${search}\uf8ff`);
     const query = input.cursor ? base.startAfter(input.cursor) : base;
     const totalQuery =
-      input.cursor || search ? Promise.resolve(null) : base.count().get();
+      input.cursor || search ? Promise.resolve(null) : this.aggregateCache.read(JSON.stringify([actorUid, "total"]), () => managementStage("total_aggregate", async () => (await base.count().get()).data().count));
     const [snapshot, total] = await Promise.all([
-      query.limit(limit + 1).get(),
+      managementStage("users_query", () => query.limit(limit + 1).get()),
       totalQuery,
     ]);
     const docs = snapshot.docs.slice(0, limit);
+    managementCount("userDocumentsReturnedByFirestore", snapshot.docs.length);
     const emails = docs.map((doc) => doc.id);
     const authUsers = emails.length
-      ? await this.firebase.auth().getUsers(emails.map((email) => ({ email })))
+      ? await managementStage("users_auth_batch", () => this.firebase.auth().getUsers(emails.map((email) => ({ email }))))
       : { users: [] };
     const byEmail = new Map(
       authUsers.users.map((user) => [user.email?.toLowerCase(), user]),
     );
     return {
-      users: docs.map((doc) =>
-        this.presentUser(doc.id, doc.data(), byEmail.get(doc.id.toLowerCase())),
-      ),
+      users: docs.map((doc) => {
+        return this.presentUser(doc.id, doc.data(), byEmail.get(doc.id.toLowerCase()), input.view === "directory");
+      }),
       nextCursor:
         snapshot.docs.length > limit ? docs[docs.length - 1].id : null,
-      total: total ? total.data().count : null,
+      total,
     };
   }
 
   async detail(input?: string) {
     const email = this.targetEmail(input);
-    const snapshot = await this.firebase.db().collection("users").doc(email).get();
+    // Independent exact lookups run together; no collection scan or extra reads.
+    const [profileResult, authResult] = await Promise.allSettled([
+      this.firebase.db().collection("users").doc(email).get(),
+      this.firebase.auth().getUserByEmail(email),
+    ]);
+    if (profileResult.status === "rejected") throw profileResult.reason;
+    const snapshot = profileResult.value;
     if (!snapshot.exists) throw new NotFoundException("User profile not found.");
+    if (authResult.status === "rejected" && authResult.reason?.code !== "auth/user-not-found")
+      throw authResult.reason;
+    const auth = authResult.status === "fulfilled" ? authResult.value : undefined;
     const profile = snapshot.data()!;
-    const auth = await this.firebase.auth().getUserByEmail(email).catch((error) => {
-      if (error.code === "auth/user-not-found") return undefined;
-      throw error;
-    });
     const { gender: _gender, ...user } = this.presentUser(email, profile, auth);
     return {
       ...user,
@@ -134,13 +146,13 @@ export class UserManagementService {
     return input.trim().toLowerCase();
   }
 
-  summary(days: string = "30") {
+  summary(days: string = "30", actorUid = "internal") {
     if (typeof days !== "string")
       throw new BadRequestException("Invalid date range.");
     const range = Number(days);
     if (![7, 30, 90].includes(range))
       throw new BadRequestException("days must be 7, 30, or 90.");
-    return userManagementSummary(this.firebase.db(), range);
+    return this.aggregateCache.read(JSON.stringify([actorUid, "summary", range]), () => managementStage("summary", () => userManagementSummary(this.firebase.db(), range)));
   }
 
   async update(
@@ -203,12 +215,14 @@ export class UserManagementService {
         completedAt: FieldValue.serverTimestamp(),
       });
     } catch (error) {
+      this.aggregateCache.clear();
       await audit.update({
         outcome: "failed",
         completedAt: FieldValue.serverTimestamp(),
       });
       throw error;
     }
+    this.aggregateCache.clear();
     return { ok: true };
   }
 
@@ -248,6 +262,7 @@ export class UserManagementService {
     email: string,
     profile: Record<string, unknown>,
     auth?: UserRecord,
+    compact = false,
   ) {
     const roles = Array.isArray(profile.roles)
       ? profile.roles.filter((role): role is string => typeof role === "string")
@@ -260,9 +275,9 @@ export class UserManagementService {
           ? profile.fullname
           : auth?.displayName || email,
       roles,
-      apps: managedApps(profile.apps),
+      apps: managedApps(profile.apps, !compact),
       country: managedCountry(profile),
-      gender: sharedGender(profile.gender) ?? null,
+      gender: compact ? undefined : sharedGender(profile.gender) ?? null,
       verified: auth?.emailVerified ?? false,
       status: !auth
         ? "Unavailable"
@@ -274,7 +289,7 @@ export class UserManagementService {
       createdAt: auth?.metadata.creationTime
         ? new Date(auth.metadata.creationTime).toISOString()
         : iso(profile.createdAt),
-      lastLoginAt: iso(profile.lastLoginAt),
+      lastLoginAt: compact ? undefined : iso(profile.lastLoginAt),
     };
   }
 }
