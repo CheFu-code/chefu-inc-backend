@@ -86,6 +86,10 @@ export class AuthIdentityBase extends AuthProfileBase {
         const detectedCountry = this.getDetectedCountry(request);
         const firebaseProfilePicture = this.normalizeFirebaseProfilePicture(decodedToken);
         const shouldSeedProfilePicture = firebaseProfilePicture && !this.stringValue(existingUser?.profilePicture);
+        const existingAppEnabled =
+            appProfileSnapshot.data()?.enabled ??
+            (existingUser?.apps as Record<string, Record<string, unknown>> | undefined)?.[appId]?.enabled ??
+            true;
         const batch = db.batch();
         batch.set(userRef, {
             createdAt,
@@ -124,7 +128,7 @@ export class AuthIdentityBase extends AuthProfileBase {
             updatedAt: now,
             apps: {
                 [appId]: {
-                    enabled: true,
+                    enabled: existingAppEnabled !== false,
                     ...(!appProfileSnapshot.exists ? { firstSeenAt: now } : {}),
                     lastSeenAt: now,
                 },
@@ -134,7 +138,7 @@ export class AuthIdentityBase extends AuthProfileBase {
             ...(registrationMetadata && !appProfileSnapshot.exists ? { metadata: registrationMetadata } : {}),
             ...(!appProfileSnapshot.exists ? { createdAt: now } : {}),
             appId,
-            enabled: true,
+            enabled: existingAppEnabled !== false,
             lastLoginAt: now,
             updatedAt: now,
         }, { merge: true });

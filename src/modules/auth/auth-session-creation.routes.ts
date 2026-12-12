@@ -74,8 +74,13 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
             throw new ForbiddenException('Please verify your email address before continuing.');
         }
 
+        const profileForAccess = await this.getUserProfile(decodedToken.email);
+        const appAccess = profileForAccess.apps as Record<string, { enabled?: boolean }>;
+        if (appAccess[sessionAppId]?.enabled === false) {
+            this.clearSessionCookies(response);
+            throw new ForbiddenException(`Access to ${sessionAppId} is suspended.`);
+        }
         if (sessionAppId === 'admin') {
-            const profileForAccess = await this.getUserProfile(decodedToken.email);
             if (
                 !profileForAccess.roles.some(
                     role => role.trim().toLowerCase() === ADMIN_ROLE,

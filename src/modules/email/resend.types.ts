@@ -82,6 +82,15 @@ export interface AccountDeletionConfirmationData {
     deletedAt?: Date;
 }
 
+export interface AccountSuspensionData {
+    email: string;
+    userName?: string;
+    appName?: string;
+    supportUrl?: string;
+    termsUrl?: string;
+    privacyUrl?: string;
+}
+
 export interface PasswordResetEmailData {
     email: string;
     userName?: string;

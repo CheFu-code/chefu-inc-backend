@@ -19,6 +19,7 @@ import { ManagementReadCache } from './management-read-cache';
 import { managementCount, managementStage } from './management-performance';
 import type { VerifiedAdminProfile } from './user-management.guard';
 import { ResendService } from '../email/resend.service';
+import { Country } from 'country-state-city';
 
 export function pageSize(value?: string) {
   if (value !== undefined && typeof value !== "string")
@@ -169,8 +170,15 @@ export class UserManagementService {
       throw new ForbiddenException(
         "You cannot change your own access from user management.",
       );
-    if (change.disabled === undefined && change.role === undefined && change.revokeSessions !== true)
+    if (change.disabled === undefined && change.role === undefined && change.revokeSessions !== true && change.countryCode === undefined && change.appId === undefined)
       throw new BadRequestException("No account changes supplied.");
+    if ((change.appId === undefined) !== (change.appEnabled === undefined))
+      throw new BadRequestException("App access requires an app and enabled state.");
+    const country = change.countryCode === undefined
+      ? undefined
+      : Country.getCountryByCode(change.countryCode.trim().toUpperCase());
+    if (change.countryCode !== undefined && !country)
+      throw new BadRequestException("Invalid country.");
     const auth = this.firebase.auth();
     const target = await auth.getUser(uid);
     if (!target.email)
@@ -179,6 +187,11 @@ export class UserManagementService {
       .db()
       .collection("users")
       .doc(target.email.toLowerCase());
+    const appId = change.appId?.trim().toLowerCase();
+    const appProfile = appId
+      ? profile.collection("appProfiles").doc(appId)
+      : undefined;
+    let suspendedAppName: string | undefined;
     const audit = this.firebase.db().collection("user_management_audit").doc();
     await audit.set({
       actor: actor.email,
@@ -202,6 +215,42 @@ export class UserManagementService {
           });
         });
       }
+      if (country) {
+        await profile.update({
+          country: { code: country.isoCode, name: country.name },
+          countryCode: country.isoCode,
+          countryName: country.name,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      if (appId && appProfile && change.appEnabled !== undefined) {
+        await this.firebase.db().runTransaction(async (tx) => {
+          const [profileSnapshot] = await tx.getAll(profile, appProfile);
+          const appData = profileSnapshot.data()?.apps?.[appId];
+          if (!profileSnapshot.exists || !appData || typeof appData !== "object")
+            throw new BadRequestException("This account has no recorded profile for that app.");
+          suspendedAppName = managedApps(profileSnapshot.data()?.apps).find((app) => app.id === appId)?.name || appId;
+          tx.update(profile, {
+            [`apps.${appId}.enabled`]: change.appEnabled,
+            [`apps.${appId}.updatedAt`]: FieldValue.serverTimestamp(),
+          });
+          tx.set(appProfile, {
+            appId,
+            enabled: change.appEnabled,
+            updatedAt: FieldValue.serverTimestamp(),
+            ...(change.appEnabled
+              ? { restoredAt: FieldValue.serverTimestamp() }
+              : { suspendedAt: FieldValue.serverTimestamp() }),
+          }, { merge: true });
+        });
+      }
+      if (suspendedAppName && change.appEnabled === false) {
+        await this.resend.sendAccountSuspension({
+          email: target.email,
+          userName: target.displayName || target.email.split("@")[0],
+          appName: suspendedAppName,
+        });
+      }
       if (change.disabled !== undefined)
         await auth.updateUser(uid, { disabled: change.disabled });
       if (change.role !== undefined || change.disabled === true || change.revokeSessions === true) {
@@ -211,6 +260,12 @@ export class UserManagementService {
           email: target.email,
           actor: actor.uid,
           reason: change.disabled ? "admin_suspended" : change.role ? "admin_role_changed" : "admin_sessions_revoked",
+        });
+      }
+      if (change.disabled === true) {
+        await this.resend.sendAccountSuspension({
+          email: target.email,
+          userName: target.displayName || target.email.split("@")[0],
         });
       }
       await audit.update({
@@ -227,6 +282,13 @@ export class UserManagementService {
     }
     this.aggregateCache.clear();
     return { ok: true };
+  }
+
+  countries() {
+    return Country.getAllCountries().map((country) => ({
+      code: country.isoCode,
+      name: country.name,
+    }));
   }
 
   async sendVerificationEmail(uid: string, actor: AuthenticatedUser) {

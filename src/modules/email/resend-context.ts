@@ -14,6 +14,7 @@ export class ResendContext {
     protected readonly emailVerificationTemplateId = "email-verification-1"
     protected readonly signupEmailTemplateId = "welcome-email-1"
     protected readonly accountEmailVerificationTemplateId = "email-verification-1"
+    protected readonly accountSuspensionTemplateId = "account-suspension-notice"
     protected readonly careerApplicationTemplateId = "job-application-notification";
     protected readonly careerApplicationConfirmationTemplateId = "application-received"
     protected readonly fromAddress =

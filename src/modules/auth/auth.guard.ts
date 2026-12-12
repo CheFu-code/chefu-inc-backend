@@ -22,6 +22,7 @@ import {
 } from './session.constants';
 import { SessionSignerService } from './session-signer.service';
 import { readAuthUserProfile } from './auth-user-profile';
+import { CHEFU_APP_HEADER } from '../apps/app-registry';
 
 type RequestWithUser = Request & {
   user?: AuthenticatedUser;
@@ -214,6 +215,11 @@ export class AuthGuard implements CanActivate {
     if (!email) return [];
 
     const profile = await readAuthUserProfile(this.firebaseAdmin, email, request);
+    const appHeader = request?.headers[CHEFU_APP_HEADER];
+    const appId = Array.isArray(appHeader) ? appHeader[0] : appHeader;
+    const appAccess = profile.apps as Record<string, { enabled?: boolean }>;
+    if (appId && appAccess[appId]?.enabled === false)
+      throw new ForbiddenException(`Access to ${appId} is suspended.`);
     const roles = profile.roles;
     return Array.isArray(roles) ? roles.map(String) : [];
   }

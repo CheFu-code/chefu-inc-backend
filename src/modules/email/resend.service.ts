@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { ResendNotifications } from "./resend-notifications";
 import { verificationTemplateVariables } from "./verification-template";
-import type { AccountEmailVerificationData, EmailVerificationData, SignupWelcomeData } from "./resend.types";
+import type { AccountEmailVerificationData, AccountSuspensionData, EmailVerificationData, SignupWelcomeData } from "./resend.types";
 
 @Injectable()
 export class ResendService extends ResendNotifications {
@@ -176,6 +176,49 @@ export class ResendService extends ResendNotifications {
                 ...this.getDeliveryDiagnostics(apiKey),
             }),
         );
+    }
+
+    async sendAccountSuspension(data: AccountSuspensionData): Promise<void> {
+        const apiKey = this.getApiKey();
+        const userName = data.userName || data.email.split("@")[0] || "there";
+        const appName = data.appName || "Chefu Technologies";
+        const supportUrl = data.supportUrl || this.supportUrl;
+        const termsUrl = data.termsUrl || "https://chefu.co.za/terms";
+        const privacyUrl = data.privacyUrl || "https://chefu.co.za/privacy";
+        const response = await fetch(this.RESEND_API_URL, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                from: this.notificationFromAddress,
+                to: [data.email],
+                subject: `Your ${appName} account has been suspended`,
+                template: {
+                    id: this.accountSuspensionTemplateId,
+                    variables: {
+                        USER_NAME: userName,
+                        APP_NAME: appName,
+                        SUPPORT_URL: supportUrl,
+                        TERMS_URL: termsUrl,
+                        PRIVACY_URL: privacyUrl,
+                        YEAR: new Date().getUTCFullYear().toString(),
+                    },
+                },
+            }),
+        });
+
+        if (!response.ok) {
+            const error = await response.text();
+            throw new Error(`Resend request failed: ${response.status} ${error}`);
+        }
+
+        this.logger.log(JSON.stringify({
+            event: "account_suspension_notification_sent",
+            email: data.email,
+            templateId: this.accountSuspensionTemplateId,
+        }));
     }
 
 }

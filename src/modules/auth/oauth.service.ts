@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -372,6 +373,11 @@ export class OAuthService {
       return {
         redirectTo: this.buildLoginRedirect(params, client),
       };
+    }
+
+    const profile = await this.firebaseAdmin.db().collection('users').doc(decoded.email || '').get();
+    if (profile.data()?.apps?.[client.appId]?.enabled === false) {
+      throw new ForbiddenException(`Access to ${client.appId} is suspended.`);
     }
 
     const scopes = this.resolveScopes(params.scope, client);

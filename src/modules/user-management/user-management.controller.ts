@@ -54,6 +54,12 @@ export class UserManagementController {
     return this.service.summary(days, request.user.uid);
   }
 
+  @Get("countries")
+  @Header("Cache-Control", "private, max-age=86400")
+  countries() {
+    return this.service.countries();
+  }
+
   @Patch("users/:uid")
   @Header("Cache-Control", "private, no-store")
   update(

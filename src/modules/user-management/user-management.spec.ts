@@ -310,6 +310,22 @@ test("mutation validation rejects string flags and arbitrary roles", async () =>
     ).length,
     0,
   );
+  assert.equal(
+    (
+      await validate(
+        Object.assign(new UpdateManagedUserDto(), { countryCode: "ZA" }),
+      )
+    ).length,
+    0,
+  );
+  assert.equal(
+    (
+      await validate(
+        Object.assign(new UpdateManagedUserDto(), { countryCode: "ZAF" }),
+      )
+    ).length,
+    1,
+  );
 });
 
 function mutationService(failRevoke = false) {
@@ -317,8 +333,17 @@ function mutationService(failRevoke = false) {
   const profile = {
     get: async () => ({
       exists: true,
-      data: () => ({ roles: ["user", "seller"] }),
+      data: () => ({
+        roles: ["user", "seller"],
+        apps: { cloudence: { enabled: true } },
+      }),
     }),
+    update: async (value: unknown) =>
+      calls.push({ operation: "profile-update", value }),
+  };
+  const appProfile = {
+    exists: true,
+    data: () => ({ appId: "cloudence", enabled: true }),
   };
   const audit = {
     set: async (value: unknown) =>
@@ -328,7 +353,11 @@ function mutationService(failRevoke = false) {
   };
   const firebase = {
     auth: () => ({
-      getUser: async () => ({ uid: "target", email: "target@example.test" }),
+      getUser: async () => ({
+        uid: "target",
+        email: "target@example.test",
+        displayName: "Target",
+      }),
       updateUser: async (uid: string, change: unknown) =>
         calls.push({ operation: "auth-update", value: { uid, change } }),
       revokeRefreshTokens: async () => {
@@ -338,13 +367,22 @@ function mutationService(failRevoke = false) {
     }),
     db: () => ({
       collection: (name: string) => ({
-        doc: () => (name === "users" ? profile : audit),
+        doc: () => name === "users"
+          ? Object.assign(profile, {
+              collection: () => ({
+                doc: () => appProfile,
+              }),
+            })
+          : audit,
       }),
       runTransaction: async (callback: (tx: unknown) => Promise<void>) =>
         callback({
           get: profile.get,
+          getAll: async () => [await profile.get(), appProfile],
           update: (_ref: unknown, value: unknown) =>
             calls.push({ operation: "roles", value }),
+          set: (_ref: unknown, value: unknown) =>
+            calls.push({ operation: "app-profile-update", value }),
         }),
     }),
   } as unknown as FirebaseAdminService;
@@ -352,7 +390,11 @@ function mutationService(failRevoke = false) {
     publishSubjectRevocation: async (value: unknown) =>
       calls.push({ operation: "security-event", value }),
   } as unknown as SecurityEventsService;
-  return { service: new UserManagementService(firebase, security, {} as ResendService), calls };
+  const resend = {
+    sendAccountSuspension: async (value: unknown) =>
+      calls.push({ operation: "suspension-email", value }),
+  } as unknown as ResendService;
+  return { service: new UserManagementService(firebase, security, resend), calls };
 }
 
 test("own access cannot be changed and empty changes have no side effects", async () => {
@@ -375,7 +417,7 @@ test("suspension persists in Firebase, revokes sessions, and writes a completed 
   });
   assert.deepEqual(
     calls.map((call) => call.operation),
-    ["audit-start", "auth-update", "revoke", "security-event", "audit-end"],
+    ["audit-start", "auth-update", "revoke", "security-event", "suspension-email", "audit-end"],
   );
   assert.deepEqual(calls[1].value, {
     uid: "target",
@@ -399,6 +441,56 @@ test("role changes preserve product roles and revoke existing sessions", async (
     ["seller", "moderator"],
   );
   assert.ok(calls.some((call) => call.operation === "revoke"));
+});
+
+test("country changes persist the maintained country name and code", async () => {
+  const { service, calls } = mutationService();
+  await service.update("target", { countryCode: "za" }, actor);
+  const update = calls.find((call) => call.operation === "profile-update")!
+    .value as Record<string, unknown>;
+  assert.deepEqual(update.country, { code: "ZA", name: "South Africa" });
+  assert.equal(update.countryCode, "ZA");
+  assert.equal(update.countryName, "South Africa");
+  assert.ok(update.updatedAt);
+  assert.equal(
+    calls.some((call) => call.operation === "auth-update"),
+    false,
+  );
+  await assert.rejects(
+    service.update("target", { countryCode: "ZZ" }, actor),
+    /Invalid country/,
+  );
+});
+
+test("app suspension updates only the selected app and sends an app-specific notice", async () => {
+  const { service, calls } = mutationService();
+  assert.deepEqual(
+    await service.update("target", { appId: "cloudence", appEnabled: false }, actor),
+    { ok: true },
+  );
+  const appUpdate = calls.find((call) => call.operation === "app-profile-update")!
+    .value as Record<string, unknown>;
+  assert.equal(appUpdate.appId, "cloudence");
+  assert.equal(appUpdate.enabled, false);
+  assert.ok(appUpdate.updatedAt);
+  assert.ok(appUpdate.suspendedAt);
+  assert.deepEqual(
+    calls.find((call) => call.operation === "suspension-email")!.value,
+    {
+      email: "target@example.test",
+      userName: "Target",
+      appName: "Cloudence",
+    },
+  );
+  assert.equal(calls.some((call) => call.operation === "auth-update"), false);
+  assert.equal(calls.some((call) => call.operation === "revoke"), false);
+
+  const enabled = mutationService();
+  await enabled.service.update("target", { appId: "cloudence", appEnabled: true }, actor);
+  assert.equal(
+    enabled.calls.some((call) => call.operation === "suspension-email"),
+    false,
+  );
 });
 
 test("enabling never marks an email verified, and partial failures are audited as failures", async () => {

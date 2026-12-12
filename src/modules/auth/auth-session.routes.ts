@@ -33,6 +33,10 @@ export abstract class AuthSessionRoutes extends AuthPasswordSessionRoutes {
         }
         const appId = await this.resolveSessionAppId(chefuApp);
         const profile = await this.getUserProfile(decoded.email);
+        const appAccess = profile.apps as Record<string, { enabled?: boolean }>;
+        if (appAccess[appId]?.enabled === false) {
+            return { authenticated: false };
+        }
         if (appId === 'admin') {
             if (!profile.roles.some(role => role.trim().toLowerCase() === ADMIN_ROLE)) {
                 return { authenticated: false };
