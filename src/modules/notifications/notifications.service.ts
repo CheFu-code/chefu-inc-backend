@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { FieldValue } from 'firebase-admin/firestore';
 import { AuthenticatedUser } from '../auth/authenticated-user';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
+import { enqueueTopicSync, resendTopicKeys, topicSyncRef } from './resend-topics';
 import {
   defaultShopYethuNotificationPreferences,
   defaultNotificationPreferences,
@@ -37,8 +38,11 @@ export class NotificationsService {
     }
 
     const ref = this.userRef(user);
+    const syncPending = resendTopicKeys.some(key => typeof patch[key] === 'boolean');
     const preferences = await this.firebaseAdmin.db().runTransaction(async transaction => {
       const current = normalizeNotificationPreferences((await transaction.get(ref)).data()?.emailPreferences);
+      const previousSync = syncPending
+        ? (await transaction.get(topicSyncRef(this.firebaseAdmin.db(), user.email!))).data() : undefined;
       const preferences = { ...current, ...patch };
       if (notificationPreferenceKeys.some(key => current[key] !== preferences[key])) {
         transaction.set(ref, {
@@ -46,11 +50,13 @@ export class NotificationsService {
           updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
       }
+      if (syncPending) enqueueTopicSync(transaction, this.firebaseAdmin.db(), user.email!, patch, previousSync);
       return preferences;
     });
 
     return {
       preferences,
+      syncPending,
       defaults: defaultNotificationPreferences,
       available: notificationPreferenceKeys,
     };
