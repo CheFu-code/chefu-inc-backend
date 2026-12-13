@@ -210,7 +210,7 @@ export abstract class AuthSecurityRoutes extends AuthFactorRoutes {
         }
         if (body.emailPreferences?.security !== undefined) {
             updates.emailPreferences = {
-                security: Boolean(body.emailPreferences.security),
+                security: true,
             };
         }
         if (body.privacy !== undefined) {

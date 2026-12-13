@@ -82,6 +82,19 @@ test('unchanged notification preferences use one read and zero writes; real chan
   assert.equal(counts.reads, 2, 'invalid patches fail before accessing Firestore');
 });
 
+test('individual marketing preferences persist independently and survive readback', async () => {
+  const { rows, firebase } = fixture();
+  rows.set(`users/${user.email}`, { emailPreferences: { marketing: true, security: true } });
+  const service = new NotificationsService(firebase);
+  await service.updatePreferences(user, { promotions: false });
+  await service.updatePreferences(user, { companyNews: false });
+  const result = await service.getPreferences(user);
+  assert.equal(result.preferences.promotions, false);
+  assert.equal(result.preferences.companyNews, false);
+  assert.equal(result.preferences.newsletters, true);
+  assert.equal(result.preferences.security, true);
+});
+
 void test('ShopYethu notification preferences stay separate and skip unchanged writes', async () => {
   const { rows, counts, firebase } = fixture();
   rows.set(`users/${user.email}`, { emailPreferences: { marketing: false, security: true } });

@@ -9,6 +9,7 @@ import { TRUSTED_DEVICE_CHALLENGE_COOKIE_NAME } from './auth.controller.base.sha
 import { phoneContact } from './phone-contact';
 import { ACCOUNT_SESSION_SLOT_COUNT, accountSessionSlotCookieName, accountSessionSlotMetaCookieName, SESSION_COOKIE_NAME, SESSION_META_COOKIE_NAME } from './session.constants';
 import { sharedGender } from './shared-profile';
+import { normalizeNotificationPreferences } from '../notifications/notification-preferences';
 export class AuthProfileBase extends AuthCoreBase {
     protected clearSessionCookies(response: Response) {
         for (const options of this.getClearCookieOptionsList()) {
@@ -56,15 +57,7 @@ export class AuthProfileBase extends AuthCoreBase {
         }
     }
     protected normalizeEmailPreferences(value: unknown) {
-        const prefs = value && typeof value === 'object' && !Array.isArray(value)
-            ? (value as Record<string, unknown>)
-            : {};
-        return {
-            activity: prefs.activity === true,
-            general: prefs.general === true,
-            marketing: prefs.marketing === true,
-            security: prefs.security !== false,
-        };
+        return normalizeNotificationPreferences(value);
     }
     protected normalizePrivacy(value: unknown) {
         const privacy = value && typeof value === 'object' && !Array.isArray(value)

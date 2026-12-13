@@ -268,15 +268,12 @@ export class EmailController {
       .doc(email)
       .get();
     const data = snapshot.data() || {};
-    const emailPreferences = data.emailPreferences as
-      | { security?: unknown }
-      | undefined;
 
     return {
       location: this.locationLabel(data),
       fullname: this.stringValue(data.fullname),
       firstName: this.stringValue(data.firstName),
-      securityEmailsEnabled: emailPreferences?.security !== false,
+      securityEmailsEnabled: true,
     };
   }
 

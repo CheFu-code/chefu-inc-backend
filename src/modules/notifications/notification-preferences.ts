@@ -2,6 +2,9 @@ export const notificationPreferenceKeys = [
   'activity',
   'general',
   'marketing',
+  'promotions',
+  'companyNews',
+  'newsletters',
   'security',
 ] as const;
 
@@ -28,6 +31,9 @@ export const defaultNotificationPreferences: NotificationPreferences = {
   activity: false,
   general: false,
   marketing: false,
+  promotions: false,
+  companyNews: false,
+  newsletters: false,
   security: true,
 };
 
@@ -41,7 +47,7 @@ export function normalizeNotificationPreferences(
   value: unknown,
 ): NotificationPreferences {
   const source =
-    value && typeof value === 'object'
+    value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Partial<Record<NotificationPreferenceKey, unknown>>)
       : {};
 
@@ -49,9 +55,11 @@ export function normalizeNotificationPreferences(
     (prefs, key) => ({
       ...prefs,
       [key]:
-        typeof source[key] === 'boolean'
+        key === 'security' ? true : typeof source[key] === 'boolean'
           ? Boolean(source[key])
-          : defaultNotificationPreferences[key],
+          : ['promotions', 'companyNews', 'newsletters'].includes(key)
+            ? source.marketing === true
+            : defaultNotificationPreferences[key],
     }),
     { ...defaultNotificationPreferences },
   );
@@ -87,7 +95,7 @@ export function sanitizePreferencePatch(value: unknown) {
     Partial<Record<NotificationPreferenceKey, boolean>>
   >((patch, key) => {
     if (typeof source[key] === 'boolean') {
-      patch[key] = Boolean(source[key]);
+      patch[key] = key === 'security' ? true : Boolean(source[key]);
     }
 
     return patch;
