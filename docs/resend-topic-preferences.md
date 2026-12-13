@@ -1,6 +1,9 @@
 # Resend Topic preferences
 
 Account notification choices are saved in `users/{email}.emailPreferences`.
+New registrations and newly created OAuth profiles persist defaults with Security
+alerts and Product Updates on, and the other optional categories off. Registration
+retries preserve saved choices. Ordinary sign-in does not backfill existing accounts.
 Saving a Topic preference also queues a durable Firestore sync job in the same
 transaction. The worker processes up to ten due contacts every minute, retries
 failures, and uses a per-contact lease to coordinate API instances and webhooks.

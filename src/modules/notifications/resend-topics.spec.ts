@@ -20,7 +20,7 @@ function environment(context: TestContext, name: string, value: string) {
 }
 
 void test('Topic mapping includes exactly the four supplied IDs and never security or activity', () => {
-  const subscriptions = topicSubscriptions(normalizeNotificationPreferences({ newsletters: true }));
+  const subscriptions = topicSubscriptions(normalizeNotificationPreferences({ newsletters: true, general: false }));
   assert.equal(subscriptions.length, 4);
   assert.deepEqual(subscriptions.find(topic => topic.id === resendTopicIds.newsletters), {
     id: '09ae7646-e144-444b-94af-0627f0d74799', subscription: 'opt_in',

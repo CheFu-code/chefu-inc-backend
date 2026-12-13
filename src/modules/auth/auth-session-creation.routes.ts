@@ -122,7 +122,7 @@ export abstract class AuthSessionCreationRoutes extends AuthAccountRoutes {
         }
 
         await authStage(response, 'profile_sync', () =>
-            this.ensureUserProfile(decodedToken, sessionAppId, request, signupSession ? registrationMetadata : undefined),
+            this.ensureUserProfile(decodedToken, sessionAppId, request, signupSession ? registrationMetadata : undefined, signupSession),
         );
         const signupAlertSuppressed = decodedToken.email
             ? await this.consumeSignupSignInAlertSuppression(decodedToken.email)

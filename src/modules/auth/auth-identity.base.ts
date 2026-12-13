@@ -7,6 +7,7 @@ import { ChefuAppId } from '../apps/app-registry';
 import { FirebaseDecodedToken } from './auth-controller.types';
 import { AuthProfileBase } from './auth-profile.base';
 import { RegistrationMetadata } from './registration-metadata';
+import { initializeEmailPreferences } from './initialize-email-preferences';
 import { TRUSTED_DEVICE_CHALLENGE_COOKIE_NAME, TRUSTED_DEVICE_CHALLENGE_TTL_MS, TRUSTED_DEVICE_EMAIL_MAX_SENDS_PER_DAY, TRUSTED_DEVICE_EMAIL_SEND_COOLDOWNS_MS } from './auth.controller.base.shared';
 export class AuthIdentityBase extends AuthProfileBase {
     protected async recordServerDetectedCountry(email: string | undefined, request: Request) {
@@ -48,7 +49,7 @@ export class AuthIdentityBase extends AuthProfileBase {
             return expiresAtMs > Date.now();
         });
     }
-    protected async ensureUserProfile(decodedToken: FirebaseDecodedToken, appId: ChefuAppId, request?: Request, registrationMetadata?: RegistrationMetadata) {
+    protected async ensureUserProfile(decodedToken: FirebaseDecodedToken, appId: ChefuAppId, request?: Request, registrationMetadata?: RegistrationMetadata, signupSession = false) {
         const email = decodedToken.email?.trim().toLowerCase();
         if (!email)
             return;
@@ -143,6 +144,9 @@ export class AuthIdentityBase extends AuthProfileBase {
             updatedAt: now,
         }, { merge: true });
         await batch.commit();
+        if (signupSession || userSnapshot.exists === false) {
+            await initializeEmailPreferences(db, userRef);
+        }
         try {
             await this.securityEvents.recordAccountActivity({
                 uid: decodedToken.uid,

@@ -29,7 +29,7 @@ export type ShopYethuNotificationPreferences = Record<
 
 export const defaultNotificationPreferences: NotificationPreferences = {
   activity: false,
-  general: false,
+  general: true,
   marketing: false,
   promotions: false,
   companyNews: false,
