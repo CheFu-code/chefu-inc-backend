@@ -29,6 +29,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { CloudenceUploadGuard } from './cloudence-upload.guard';
 import { MAX_PLUS_UPLOAD_BYTES } from './cloudence-upload-limits';
+import { TrackAppMilestone } from '../tracking/app-milestone.interceptor';
 
 type RequestWithUser = Request & { user?: AuthenticatedUser };
 
@@ -41,6 +42,7 @@ export class CloudenceController {
   ) {}
 
   @Post()
+  @TrackAppMilestone('cloudence', 'firstFileUploaded')
   @UseGuards(CloudenceUploadGuard)
   @UseInterceptors(
     CloudenceUploadTempCleanup,

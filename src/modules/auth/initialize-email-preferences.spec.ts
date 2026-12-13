@@ -4,9 +4,12 @@ import { test } from 'node:test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { AuthControllerBase } from './auth.controller.base';
 import { defaultNotificationPreferences } from '../notifications/notification-preferences';
+import type { RegistrationMetadata } from './registration-metadata';
 
 function fixture(preferences?: Record<string, boolean>, exists = true) {
-    const stored = { createdAt: Timestamp.now(), emailPreferences: preferences };
+    const stored: { createdAt: Timestamp; emailPreferences?: Record<string, boolean>; acquisition?: Record<string, unknown> } = {
+        createdAt: Timestamp.now(), emailPreferences: preferences,
+    };
     const preferenceWrites: Record<string, boolean>[] = [];
     let beforeInitialization: (() => void) | undefined;
     let initializationError: Error | undefined;
@@ -22,10 +25,13 @@ function fixture(preferences?: Record<string, boolean>, exists = true) {
             if (initializationError) throw initializationError;
             return task({
                 get: () => userRef.get(),
-                set: (_ref: unknown, data: { emailPreferences: Record<string, boolean> }, options: { merge: boolean }) => {
+                set: (_ref: unknown, data: { emailPreferences?: Record<string, boolean>; acquisition?: Record<string, unknown> }, options: { merge: boolean }) => {
                     assert.equal(options.merge, true);
-                    preferenceWrites.push(data.emailPreferences);
-                    stored.emailPreferences = { ...stored.emailPreferences, ...data.emailPreferences };
+                    if (data.emailPreferences) {
+                        preferenceWrites.push(data.emailPreferences);
+                        stored.emailPreferences = { ...stored.emailPreferences, ...data.emailPreferences };
+                    }
+                    if (data.acquisition) stored.acquisition = data.acquisition;
                 },
             });
         },
@@ -37,7 +43,7 @@ function fixture(preferences?: Record<string, boolean>, exists = true) {
     return { stored, preferenceWrites,
         beforeInitialization: (callback: () => void) => { beforeInitialization = callback; },
         failInitialization: () => { initializationError = new Error('preference write failed'); },
-        signIn: (signupSession = false) => controller.ensureUserProfile({ uid: 'alice', email: 'alice@example.test' }, 'root', undefined, undefined, signupSession),
+        signIn: (signupSession = false, metadata?: RegistrationMetadata) => controller.ensureUserProfile({ uid: 'alice', email: 'alice@example.test' }, 'root', undefined, metadata, signupSession),
     };
 }
 
@@ -84,4 +90,15 @@ void test('a failed preference write prevents signup session completion', async 
     const state = fixture(undefined, false);
     state.failInitialization();
     await assert.rejects(state.signIn(), /preference write failed/);
+});
+
+void test('signup persists acquisition while existing account sign-ins leave it alone', async () => {
+    const state = fixture();
+    await state.signIn(true, { acquisition: { source: 'newsletter', campaign: 'launch' } });
+    assert.equal(state.stored.acquisition?.source, 'newsletter');
+    await state.signIn(false, { acquisition: { source: 'other' } });
+    assert.equal(state.stored.acquisition?.source, 'newsletter');
+    const existing = fixture();
+    await existing.signIn(false, { acquisition: { source: 'newsletter' } });
+    assert.equal(existing.stored.acquisition, undefined);
 });

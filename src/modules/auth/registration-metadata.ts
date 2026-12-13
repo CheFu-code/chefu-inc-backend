@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { normalizeAcquisition, type RegistrationAcquisition } from './registration-acquisition';
 
 export type RegistrationMetadata = {
     registrationAppId?: string;
@@ -10,6 +11,7 @@ export type RegistrationMetadata = {
     deviceType?: 'mobile' | 'tablet' | 'desktop';
     preferredLanguage?: string;
     timezone?: string;
+    acquisition?: RegistrationAcquisition;
 };
 
 // Informational client context only. Never use these values for access decisions.
@@ -20,6 +22,8 @@ export function normalizeRegistrationMetadata(value: unknown): RegistrationMetad
     }
     const input = value as Record<string, unknown>;
     const result: RegistrationMetadata = {};
+    const acquisition = normalizeAcquisition(input.acquisition);
+    if (acquisition) result.acquisition = acquisition;
     for (const key of ['registrationSource', 'registrationVersion', 'deviceType', 'preferredLanguage', 'timezone'] as const) {
         const raw = input[key];
         if (raw === undefined) continue;

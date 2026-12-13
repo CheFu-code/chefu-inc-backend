@@ -18,6 +18,7 @@ import type { Response } from "express";
 import { createHash } from "node:crypto";
 import { LiftWiseAuthGuard, type LiftWiseRequest } from "./liftwise-auth.guard";
 import { LiftWiseService } from "./liftwise.service";
+import { TrackAppMilestone } from '../tracking/app-milestone.interceptor';
 
 @Controller("liftwise")
 @UseGuards(LiftWiseAuthGuard)
@@ -168,6 +169,7 @@ export class LiftWiseController {
     return this.liftwise.sessions(request.user.uid, limit);
   }
   @Post("workout-sessions")
+  @TrackAppMilestone('liftwise', 'firstWorkoutCompleted')
   @Header("Cache-Control", "private, no-store")
   createSession(@Req() request: LiftWiseRequest, @Body() body: unknown) {
     return this.liftwise.createSession(request.user.uid, body);

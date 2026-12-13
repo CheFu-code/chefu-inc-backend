@@ -16,6 +16,7 @@ import {
     UseGuards,
 } from "@nestjs/common";
 import { MarketplaceService } from "./marketplace.service";
+import { TrackAppMilestone } from '../tracking/app-milestone.interceptor';
 import {
     MarketplaceAuthGuard,
     MarketplaceRequest,
@@ -185,7 +186,9 @@ export class MarketplaceCustomerController {
     ) {
         return this.market.reviews.create(req.user, id, body);
     }
-    @Post("orders") order(
+    @Post("orders")
+    @TrackAppMilestone('shopyethu', 'firstOrderPlaced')
+    order(
         @Req() req: MarketplaceRequest,
         @Body() body: Record<string, unknown>,
         @Headers("idempotency-key") key: string,
@@ -225,7 +228,9 @@ export class MarketplaceCustomerController {
     ) {
         return this.market.catalog.saveStore(req.user, body);
     }
-    @Post("seller/products") createProduct(
+    @Post("seller/products")
+    @TrackAppMilestone('shopyethu', 'firstProductCreated')
+    createProduct(
         @Req() req: MarketplaceRequest,
         @Body() body: Record<string, unknown>,
         @Headers("idempotency-key") key?: string,

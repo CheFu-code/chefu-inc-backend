@@ -8,6 +8,7 @@ import { FirebaseDecodedToken } from './auth-controller.types';
 import { AuthProfileBase } from './auth-profile.base';
 import { RegistrationMetadata } from './registration-metadata';
 import { initializeEmailPreferences } from './initialize-email-preferences';
+import { saveRegistrationAcquisition } from './registration-acquisition';
 import { TRUSTED_DEVICE_CHALLENGE_COOKIE_NAME, TRUSTED_DEVICE_CHALLENGE_TTL_MS, TRUSTED_DEVICE_EMAIL_MAX_SENDS_PER_DAY, TRUSTED_DEVICE_EMAIL_SEND_COOLDOWNS_MS } from './auth.controller.base.shared';
 export class AuthIdentityBase extends AuthProfileBase {
     protected async recordServerDetectedCountry(email: string | undefined, request: Request) {
@@ -146,6 +147,9 @@ export class AuthIdentityBase extends AuthProfileBase {
         await batch.commit();
         if (signupSession || userSnapshot.exists === false) {
             await initializeEmailPreferences(db, userRef);
+            if (registrationMetadata?.acquisition) {
+                await saveRegistrationAcquisition(db, userRef, registrationMetadata.acquisition);
+            }
         }
         try {
             await this.securityEvents.recordAccountActivity({

@@ -23,6 +23,20 @@ does not mean Resend has already applied it.
 `activity` has no Resend Topic and stays a backend preference. The old `marketing`
 field is only a legacy default; it is not a master subscription switch.
 
+## Broadcast sender addresses
+
+Use these sender details for Broadcasts and automation emails with the matching Topic.
+
+| Account preference | Sender email | Email name |
+| --- | --- | --- |
+| Product Updates | `updates@chefu.co.za` | Chefu Technologies |
+| Promotions & Offers | `offers@chefu.co.za` | Chefu Technologies |
+| Company News | `news@chefu.co.za` | Chefu Technologies |
+| Newsletters | `newsletter@chefu.co.za` | Chefu Technologies |
+
+For example, the Product Updates From field is
+`Chefu Technologies <updates@chefu.co.za>`.
+
 ## Deployment setup
 
 1. Configure `RESEND_API_KEY` on the backend with permissions to read and manage

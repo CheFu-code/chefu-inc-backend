@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { TrackingModule } from '../tracking/tracking.module';
 import { AuthModule } from '../auth/auth.module';
 import { MarketplaceAuthGuard } from './marketplace-auth.guard';
 import { MarketplaceService } from './marketplace.service';
@@ -15,5 +16,5 @@ import { OrderEmailService } from './order-email.service';
 import { ShopYethuAppLinksController } from './shopyethu-app-links.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 
-@Module({ imports: [AuthModule, CloudinaryStorageModule, NotificationsModule], providers: [MarketplaceAuthGuard, MarketplaceService, FirestoreMarketplaceRepository, GooglePlacesService, ApplicationEmailService, OrderEmailService], controllers: [MarketplacePublicController, MarketplaceCustomerController, MarketplaceAdminController, ProductPhotoController, ApplicationProofController, ApplicationAreasController, PublicAreasController, ShopYethuAppLinksController] })
+@Module({ imports: [AuthModule, CloudinaryStorageModule, NotificationsModule, TrackingModule], providers: [MarketplaceAuthGuard, MarketplaceService, FirestoreMarketplaceRepository, GooglePlacesService, ApplicationEmailService, OrderEmailService], controllers: [MarketplacePublicController, MarketplaceCustomerController, MarketplaceAdminController, ProductPhotoController, ApplicationProofController, ApplicationAreasController, PublicAreasController, ShopYethuAppLinksController] })
 export class ShopYethuModule {}

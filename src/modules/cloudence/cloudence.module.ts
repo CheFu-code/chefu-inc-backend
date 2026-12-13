@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { TrackingModule } from '../tracking/tracking.module';
 import { CloudflareR2StorageModule } from "../../common/cloudflare-r2-storage.module";
 import { CloudinaryStorageModule } from "../../common/cloudinary-storage.module";
 import { AuthModule } from "../auth/auth.module";
@@ -29,6 +30,7 @@ import { CloudenceStorageEmailService } from './cloudence-storage-email.service'
 
 @Module({
   imports: [
+    TrackingModule,
     AuthModule,
     FirebaseAdminModule,
     CloudinaryStorageModule,
