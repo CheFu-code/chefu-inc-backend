@@ -24,6 +24,7 @@ import { edgeContentUrl } from './cloudence-delivery';
 import { readCloudenceQuota } from './cloudence-quota';
 import { assertVersionOwner, writeVersion } from './cloudence-versions';
 import { CloudenceRetentionService } from './cloudence-retention.service';
+import { OCR_COLLECTION } from './cloudence-ocr';
 import { CloudflareR2StorageService } from "../../common/cloudflare-r2-storage.service";
 import { assertCloudinaryConfigured } from "../../common/env";
 import { RuntimeLimitService } from "../../common/runtime-limit.service";
@@ -846,6 +847,7 @@ export class CloudenceService {
           size: Math.max(0, quota[current.type].size - current.size),
         };
         await this.folders.removePlacement(transaction, user, id);
+        transaction.delete(this.firebaseAdmin.db().collection(OCR_COLLECTION).doc(id));
         transaction.set(ref, {
           ...current,
           isDeleted: true,

@@ -14,6 +14,7 @@ import { CloudenceFoldersService } from './cloudence-folders.service';
 import { cleanupShard, isRetentionDue, mapConcurrent, RETENTION_BATCH, RETENTION_LEGACY_MS, RETENTION_POLL_MS } from './cloudence-work';
 import { legacyRetentionPage } from './cloudence-retention-legacy';
 import { decodeTrashCursor, encodeTrashCursor } from './cloudence-cursors';
+import { OCR_COLLECTION } from './cloudence-ocr';
 
 @Injectable()
 export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy {
@@ -60,6 +61,7 @@ export class CloudenceRetentionService implements OnModuleInit, OnModuleDestroy 
       const links = await tx.get(db.collection(LINK_COLLECTION).where('fileId', '==', id).where('ownerId', '==', user.uid).where('revoked', '==', false).where('expiresAt', '>', Timestamp.now()).limit(20));
       await this.folders.removePlacement(tx, user, id);
       for (const link of links.docs) tx.update(link.ref, { revoked: true });
+      tx.delete(db.collection(OCR_COLLECTION).doc(id));
       tx.update(ref, { isDeleted: true, retained: true, retentionKind: 'file', users: [], shareExpiresAtByUser: {},
         deletedAt: new Date().toISOString(), deletedBy: user.uid, storageDeletionStatus: 'pending',
         purgeAfter: deadline, cleanupAfter: deadline, cleanupShard: cleanupShard(user.uid), updatedAt: new Date().toISOString() });

@@ -1,0 +1,12 @@
+// For the current backend-only Chefu architecture, use ../firestore.rules instead:
+// replace the ENTIRE deployed ruleset with that file. It protects all collections.
+// The matches below are only a fragment for a future intentionally mixed-client database.
+// A fragment alone is not a complete deployable ruleset.
+// Remove overlapping wildcard allow rules: Firestore grants are additive.
+// These collections are accessible only through the authenticated backend Admin SDK.
+match /cloudence_content_indexes/{fileId} {
+  allow read, write: if false;
+}
+match /cloudence_ocr_limits/{limitId} {
+  allow read, write: if false;
+}

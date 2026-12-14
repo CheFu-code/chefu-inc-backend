@@ -27,6 +27,8 @@ import { CloudenceLinksController, CloudencePublicLinksController } from './clou
 import { CloudenceReportCacheService } from './cloudence-report-cache.service';
 import { CloudencePlanEmailService } from './cloudence-plan-email.service';
 import { CloudenceStorageEmailService } from './cloudence-storage-email.service';
+import { CloudenceOcrController, CloudenceOcrGuard } from './cloudence-ocr.controller';
+import { CloudenceOcrService } from './cloudence-ocr.service';
 
 @Module({
   imports: [
@@ -37,6 +39,7 @@ import { CloudenceStorageEmailService } from './cloudence-storage-email.service'
     CloudflareR2StorageModule,
   ],
   controllers: [
+    CloudenceOcrController,
     CloudenceController,
     CloudenceNotificationsController,
     CloudenceBillingController,
@@ -48,6 +51,8 @@ import { CloudenceStorageEmailService } from './cloudence-storage-email.service'
     CloudencePublicLinksController,
   ],
   providers: [
+    CloudenceOcrService,
+    CloudenceOcrGuard,
     CloudenceService,
     ClamAvScannerService,
     CloudenceUploadGuard,

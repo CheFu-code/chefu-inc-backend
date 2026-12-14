@@ -1,6 +1,15 @@
 {
   "indexes": [
     {
+      "collectionGroup": "cloudence_content_indexes", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "state", "order": "ASCENDING" },
+        { "fieldPath": "terms", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "__name__", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "user_management_audit", "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "target", "order": "ASCENDING" },
@@ -236,6 +245,11 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "cloudence_content_indexes", "fieldPath": "pages", "indexes": [] },
+    { "collectionGroup": "cloudence_content_indexes", "fieldPath": "normalized", "indexes": [] },
+    { "collectionGroup": "cloudence_content_indexes", "fieldPath": "lease", "indexes": [] },
+    { "collectionGroup": "cloudence_content_indexes", "fieldPath": "terms", "indexes": [] },
+    { "collectionGroup": "cloudence_ocr_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "cloudence_link_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "cloudence_upload_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "runtime_api_rate_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

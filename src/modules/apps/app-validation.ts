@@ -12,7 +12,7 @@ export function validateRegistration(input: RegistrationInput) {
   const allowed = ['appId', 'clientId', 'name', 'owner', 'origins', 'redirectUris', 'allowedScopes', 'clientType', 'status'];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new BadRequestException('Unexpected registration fields.');
   if (typeof input.appId !== 'string' || !slug.test(input.appId)) throw new BadRequestException('App ID must be a lowercase slug, 2–64 characters.');
-  if (CHEFU_APPS.some(app => app.id === input.appId) || ['internal', 'infinity', 'nook', 'logix', 'logix-dash'].includes(input.appId)) throw new BadRequestException('This app ID is reserved by an existing platform app.');
+  if (CHEFU_APPS.some(app => app.id === input.appId) || ['internal', 'infinity', 'logix', 'logix-dash'].includes(input.appId)) throw new BadRequestException('This app ID is reserved by an existing platform app.');
   if (input.clientId !== undefined && (typeof input.clientId !== 'string' || !slug.test(input.clientId) || resolveOauthClient(input.clientId))) throw new BadRequestException('Choose a unique lowercase client ID, 2–64 characters.');
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) throw new BadRequestException('App name is required (maximum 100 characters).');
   if (typeof input.owner !== 'string' || input.owner.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.owner)) throw new BadRequestException('A valid owner email is required.');

@@ -1,0 +1,17 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Preserve the currently public paths. Confirm these files are intended to be public.
+    match /avatars/{fileName} {
+      allow read: if true;
+    }
+    match /videos/{videoId}/{fileName} {
+      allow read: if true;
+    }
+    // All uploads, replacements, metadata updates and deletions go through the backend.
+    // Firebase Admin SDK / IAM-authorized operations are not controlled by these rules.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

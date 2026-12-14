@@ -64,7 +64,7 @@ export function libraryFixture() {
       startAfter: (...values: any[]) => query(path, filters, maximum, orders, selected, values),
       get: async () => {
         let matches = [...records.entries()].filter(([key, data]) => key.startsWith(`${path}/`) && key.split('/').length === path.split('/').length + 1 &&
-          filters.every(([field, op, value]) => op === '==' ? compare(data[field]) === compare(value) : op === '<=' ? compare(data[field]) <= compare(value) : compare(data[field]) > compare(value)));
+          filters.every(([field, op, value]) => op === '==' ? compare(data[field]) === compare(value) : op === 'array-contains' ? Array.isArray(data[field]) && data[field].includes(value) : op === '<=' ? compare(data[field]) <= compare(value) : compare(data[field]) > compare(value)));
         if (orders.length) matches = matches.filter(entry => orders.every(field => valueOf(entry, field) !== undefined))
           .sort((a, b) => compareTo(orders.map(field => valueOf(a, field)), orders.map(field => valueOf(b, field))));
         if (after) matches = matches.filter(entry => compareTo(orders.map(field => valueOf(entry, field)), after) > 0);
@@ -93,6 +93,7 @@ export function libraryFixture() {
     try {
       const tx = { get: async (ref: any) => { assert.equal(writes.length, 0, 'Firestore transactions must read before writing'); return ref.get(); },
         getAll: async (...refs: any[]) => { assert.equal(writes.length, 0); return Promise.all(refs.map(ref => ref.get())); },
+        delete: (ref: any) => writes.push(() => { records.delete(ref.path); operations.writes++; }),
         update: (ref: any, data: any) => writes.push(() => write(ref.path, data, true)),
         set: (ref: any, data: any) => writes.push(() => write(ref.path, data, false)) };
       const result = await operation(tx); writes.forEach(apply => apply()); return result;

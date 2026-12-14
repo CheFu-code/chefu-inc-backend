@@ -1,4 +1,6 @@
-// Merge these matches into the deployed Firestore rules' /databases/{database}/documents block.
+// The current backend-only architecture uses ../firestore.rules to deny all client access.
+// Replace the ENTIRE deployed ruleset with that file; separate matches are unnecessary.
+// These matches are a fragment only for an intentionally mixed-client database.
 // Remove overlapping wildcard grants for these collections: Firestore allow rules are additive.
 // Only the backend Admin SDK (which bypasses client rules) should access these records.
 match /auth_trusted_devices/{deviceId} {
