@@ -55,6 +55,7 @@
     "@simplewebauthn/server": "^13.3.2",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
+    "archiver": "^8.0.0",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
