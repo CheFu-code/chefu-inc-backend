@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { clamAvFailure, CLAMAV_SCAN_TIMEOUT_MS } from './clamav-failure';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,44 +22,33 @@ export class ClamAvUnavailableError extends ServiceUnavailableException {
 @Injectable()
 export class ClamAvScannerService {
   private readonly logger = new Logger(ClamAvScannerService.name);
-  private activeScans = 0;
-  private readonly waitingScans: Array<() => void> = [];
+  // Cloudence and submissions each register this provider. Share the slot across
+  // every instance in this process so they cannot load two signature engines.
+  private static activeScans = 0;
+  private static readonly waitingScans: Array<() => void> = [];
 
   async scan(buffer: Buffer): Promise<boolean> {
     await this.acquireScanSlot();
     let scanDirectory: string | undefined;
+    let executionStartedAt = Date.now();
 
     try {
       scanDirectory = await mkdtemp(join(tmpdir(), 'chefu-malware-scan-'));
       const scanPath = join(scanDirectory, 'upload');
       await writeFile(scanPath, buffer, { mode: 0o600 });
-      await execFileAsync(
-        process.env.CLAMSCAN_PATH || '/usr/bin/clamscan',
-        [
-          '--no-summary',
-          '--infected',
-          '--alert-exceeds-max',
-          '--max-filesize=250M',
-          '--max-scansize=512M',
-          '--max-recursion=16',
-          '--max-files=10000',
-          scanPath,
-        ],
-        { timeout: 120_000, maxBuffer: 1024 * 1024 },
-      );
+      executionStartedAt = Date.now();
+      await this.executeScan(scanPath);
       return true;
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String(Reflect.get(error, 'code'))
-          : undefined;
-      if (code === '1') return false;
+      const failure = clamAvFailure(error, Date.now() - executionStartedAt);
+      if (failure.exitCode === '1' && !failure.signal && !failure.killed) return false;
 
       this.logger.error(JSON.stringify({
         event: 'clamav_scan_unavailable',
-        errorCode: code || 'unknown',
+        ...failure,
+        uploadBytes: buffer.length,
       }));
-      throw new ClamAvUnavailableError(code);
+      throw new ClamAvUnavailableError(failure.errorCode);
     } finally {
       if (scanDirectory) {
         try {
@@ -77,17 +67,29 @@ export class ClamAvScannerService {
     }
   }
 
+  protected async executeScan(scanPath: string): Promise<void> {
+    await execFileAsync(
+      process.env.CLAMSCAN_PATH || '/usr/bin/clamscan',
+      [
+        '--no-summary', '--infected', '--alert-exceeds-max',
+        '--max-filesize=250M', '--max-scansize=512M', '--max-recursion=16', '--max-files=10000',
+        scanPath,
+      ],
+      { timeout: CLAMAV_SCAN_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true },
+    );
+  }
+
   private async acquireScanSlot() {
-    if (this.activeScans === 0) {
-      this.activeScans = 1;
+    if (ClamAvScannerService.activeScans === 0) {
+      ClamAvScannerService.activeScans = 1;
       return;
     }
-    await new Promise<void>((resolve) => this.waitingScans.push(resolve));
+    await new Promise<void>((resolve) => ClamAvScannerService.waitingScans.push(resolve));
   }
 
   private releaseScanSlot() {
-    const next = this.waitingScans.shift();
+    const next = ClamAvScannerService.waitingScans.shift();
     if (next) next();
-    else this.activeScans = 0;
+    else ClamAvScannerService.activeScans = 0;
   }
 }

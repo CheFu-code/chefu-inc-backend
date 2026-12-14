@@ -20,4 +20,6 @@ primary_region = "jnb"
 [[vm]]
   cpu_kind = "shared"
   cpus = 1
-  memory = "1gb"
+  # ClamAV loads its signature engine alongside Node and upload buffers.
+  # Keep this in sync with live machine sizing; 1 GB caused clamscan OOM kills.
+  memory = "4gb"
