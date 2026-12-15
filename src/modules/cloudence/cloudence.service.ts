@@ -15,7 +15,7 @@ import {
 } from "./cloudence-folders.service";
 import { CloudenceNotificationsService } from "./cloudence-notifications.service";
 import { CloudenceStorageEmailService } from "./cloudence-storage-email.service";
-import { FieldValue, Transaction } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Transaction } from "firebase-admin/firestore";
 import { createHash, randomUUID } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 import { CloudinaryStorageService } from "../../common/cloudinary-storage.service";
@@ -490,20 +490,19 @@ export class CloudenceService {
     }
 
     const documents: CloudenceFileDocument[] = [];
+    const accessCache = new Map();
     for (const file of uniqueFiles.values()) {
       if (file.isDeleted) continue; // Safety guard if fallback query was used
-      if (
-        file.ownerId !== user.uid &&
-        (!userEmail ||
-          !file.users.some((email) => email.trim().toLowerCase() === userEmail))
-      )
-        continue;
+      const direct = file.ownerId === user.uid || (userEmail && file.users.some(email => email.trim().toLowerCase() === userEmail) && !isSharingExpiredForUser(file, userEmail, now.getTime()));
+      if (!direct) {
+        if (!input.folderId) continue;
+        try { await this.folders.readable(file, user, undefined, accessCache); }
+        catch (error) {
+          if (error instanceof ForbiddenException || error instanceof NotFoundException) continue;
+          throw error;
+        }
+      }
       if (input.section && folderSection(file.type) !== input.section) continue;
-      // Non-owners cannot see file if the share expiration has passed
-      if (
-        file.ownerId !== user.uid &&
-        isSharingExpiredForUser(file, userEmail, now.getTime())
-      ) continue;
       if (targetTypes.length && !targetTypes.includes(file.type)) continue;
       if (search && !file.name.toLowerCase().includes(search)) continue;
       documents.push(file);
@@ -532,6 +531,59 @@ export class CloudenceService {
             nextOffset,
           }
         : {}),
+    };
+  }
+
+  async sharedWithMe(user: AuthenticatedUser, cursor?: string, folderCursor?: string) {
+    if (cursor && !/^[a-zA-Z0-9_-]{1,128}$/.test(cursor)) throw new BadRequestException("Invalid shared files page.");
+    const email = user.email?.trim().toLowerCase();
+    if (!email) return { documents: [], nextCursor: null, sharedFolders: [], nextFolderCursor: null };
+    let query = this.firebaseAdmin.db().collection(COLLECTION)
+      .where("users", "array-contains", email).orderBy(FieldPath.documentId()).limit(101);
+    if (cursor) query = query.startAfter(cursor);
+    const [snapshot, folderPage] = await Promise.all([query.get(), this.folders.received(user, folderCursor)]);
+    const page = snapshot.docs.slice(0, 100);
+    const readable = page.flatMap(doc => {
+      const file = doc.data() as CloudenceFileDocument;
+      if (file.ownerId === user.uid || file.versionParentId || file.isPurging) return [];
+      try { this.folders.assertReadable(file, user); }
+      catch (error) {
+        if (error instanceof NotFoundException || error instanceof ForbiddenException) return [];
+        throw error;
+      }
+      return [file];
+    });
+    const files = await this.withOwnerProfiles(readable);
+    return {
+      documents: files.map(file => ({
+        ...this.toResponse(this.sanitizeFileForUser(file, user), user),
+        shareExpiresAt: Object.prototype.hasOwnProperty.call(file.shareExpiresAtByUser ?? {}, email)
+          ? file.shareExpiresAtByUser![email] ?? undefined : file.shareExpiresAt,
+      })),
+      // Advance by scanned records even if every share on the page expired.
+      nextCursor: snapshot.docs.length > 100 ? page[page.length - 1].id : null,
+      sharedFolders: folderPage.folders,
+      nextFolderCursor: folderPage.nextFolderCursor,
+    };
+  }
+
+  async sharedFolderFiles(user: AuthenticatedUser, id: string, cursor?: string) {
+    if (cursor && !/^[a-zA-Z0-9_-]{1,128}$/.test(cursor)) throw new BadRequestException('Invalid shared files page.');
+    const source = await this.folders.resolve(user, id);
+    if (!source.shared) throw new NotFoundException('Shared folder was not found.');
+    const ids = Object.entries(source.settings.placements).filter(([fileId, folderId]) => folderId === id && (!cursor || fileId > cursor)).map(([fileId]) => fileId).sort();
+    const page = ids.slice(0, 100);
+    const snapshots = page.length ? await this.firebaseAdmin.db().getAll(...page.map(fileId => this.firebaseAdmin.db().collection(COLLECTION).doc(fileId))) : [];
+    const readable = snapshots.flatMap(snapshot => {
+      const file = snapshot.data() as CloudenceFileDocument | undefined;
+      return file && file.ownerId === source.ownerId && !file.isDeleted && !file.versionParentId && !file.isPurging && folderSection(file.type) === source.folder.section ? [file] : [];
+    });
+    const files = await this.withOwnerProfiles(readable);
+    return {
+      documents: files.map(file => ({ ...this.toResponse(this.sanitizeFileForUser(file, user), user), shareExpiresAt: undefined })),
+      nextCursor: ids.length > 100 ? page[page.length - 1] : null,
+      sharedFolders: [], nextFolderCursor: null,
+      sharedFolder: this.folders.sharedResponse(source.folder, source.ownerId),
     };
   }
 
@@ -1000,17 +1052,7 @@ export class CloudenceService {
     if (!file || file.isDeleted)
       throw new NotFoundException("File was not found.");
     const isOwner = file.ownerId === user.uid;
-    const email = user.email.trim().toLowerCase();
-    const isShared = file.users.some(
-      (recipient) => recipient.trim().toLowerCase() === email,
-    );
-    if (!isOwner && !isShared)
-      throw new ForbiddenException(
-        "You do not have permission to access this file.",
-      );
-    if (!isOwner && isSharingExpiredForUser(file, email)) {
-      throw new ForbiddenException("Sharing access for this file has expired.");
-    }
+    await this.folders.readable(file, user);
     if (file.deliveryType !== "authenticated") {
       throw new ServiceUnavailableException(
         "This file is awaiting protected-storage migration.",

@@ -88,6 +88,17 @@ export class CloudenceController {
     });
   }
 
+  @Get('shared-with-me')
+  sharedWithMe(@Req() request: RequestWithUser, @Query('cursor') cursor?: string, @Query('folderCursor') folderCursor?: string, @Query('folder') folderId?: string) {
+    const user = this.requireUser(request);
+    return folderId ? this.cloudence.sharedFolderFiles(user, folderId, cursor) : this.cloudence.sharedWithMe(user, cursor, folderCursor);
+  }
+
+  @Patch('folders/:id/sharing')
+  shareFolder(@Req() request: RequestWithUser, @Param('id') id: string, @Body() body: { users?: unknown }) {
+    return this.cloudence.folders.share(this.requireUser(request), id, body.users);
+  }
+
   @Post('folders')
   createFolder(@Req() request: RequestWithUser, @Body() body: { section?: string; name?: string }) {
     return this.cloudence.folders.save(this.requireUser(request), { section: body.section, name: body.name });

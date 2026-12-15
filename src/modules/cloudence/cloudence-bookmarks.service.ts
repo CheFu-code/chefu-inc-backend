@@ -51,8 +51,7 @@ export class CloudenceBookmarksService {
       // Removing an inaccessible/deleted bookmark must still be possible.
       if (enabled) {
         if (key === 'starred') {
-          const file = (await transaction.get(this.firebase.db().collection(COLLECTION).doc(id))).data() as CloudenceFileDocument | undefined;
-          this.folders.assertReadable(file, user);
+          const file = await this.folders.readable((await transaction.get(this.firebase.db().collection(COLLECTION).doc(id))).data() as CloudenceFileDocument | undefined, user, transaction);
           if (file.versionParentId || file.isPurging) throw new NotFoundException('File was not found.');
         }
       }
@@ -72,15 +71,16 @@ export class CloudenceBookmarksService {
     const ids = state.starred.slice(offset, offset + PAGE_SIZE);
     const settings = await this.folders.read(user);
     const snapshots = ids.length ? await this.firebase.db().getAll(...ids.map(id => this.firebase.db().collection(COLLECTION).doc(id))) : [];
-    const documents = snapshots.flatMap(snapshot => {
-      const file = snapshot.data() as CloudenceFileDocument | undefined;
-      try { this.folders.assertReadable(file, user); } catch { return []; }
+    const accessCache = new Map();
+    const documents = (await Promise.all(snapshots.map(async snapshot => {
+      let file: CloudenceFileDocument;
+      try { file = await this.folders.readable(snapshot.data() as CloudenceFileDocument | undefined, user, undefined, accessCache); } catch { return []; }
       if (file.versionParentId || file.isPurging) return [];
       const safe = this.files.toResponse(file, user);
       // Shared recipients must never see other recipients via this listing.
       if (!safe.isOwner) safe.users = [];
       return [{ ...safe, folderId: settings.placements[file.id] || null }];
-    });
+    }))).flat();
     return { documents, nextOffset: offset + PAGE_SIZE < state.starred.length ? offset + PAGE_SIZE : null };
   }
 }

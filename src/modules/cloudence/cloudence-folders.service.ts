@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { Transaction } from 'firebase-admin/firestore';
+import { FieldPath, Transaction } from 'firebase-admin/firestore';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { AuthenticatedUser } from '../auth/authenticated-user';
 import { CloudenceFileDocument } from './cloudence.types';
@@ -8,10 +8,11 @@ import { COLLECTION } from './cloudence.constants';
 import { isSharingExpiredForUser } from './cloudence-sharing';
 
 export type FolderSection = 'documents' | 'images' | 'media' | 'others';
-export type CloudenceFolder = { id: string; name: string; section: FolderSection; createdAt: string; color?: string };
+export type CloudenceFolder = { id: string; name: string; section: FolderSection; createdAt: string; color?: string; sharedWith?: string[] };
 export type FolderSettings = { folders: CloudenceFolder[]; placements: Record<string, string>; cleanupCursor?: string };
 export const MAX_BULK_MOVE = 50;
 const FOLDERS_COLLECTION = 'cloudenceFolders';
+export const FOLDER_SHARES_COLLECTION = 'cloudenceFolderShares';
 const MAX_FOLDERS = 100;
 const MAX_PLACEMENTS = 5000;
 
@@ -58,6 +59,7 @@ export class CloudenceFoldersService {
       const existing = input.id ? state.folders.find((folder) => folder.id === input.id) : undefined;
       if (input.id && !existing) throw new NotFoundException('Folder was not found.');
       if (input.remove) {
+        if (existing?.sharedWith?.length) transaction.delete(this.firebase.db().collection(FOLDER_SHARES_COLLECTION).doc(existing.id));
         state.folders = state.folders.filter((folder) => folder.id !== input.id);
         state.placements = Object.fromEntries(Object.entries(state.placements).filter(([, id]) => id !== input.id));
       } else {
@@ -85,6 +87,84 @@ export class CloudenceFoldersService {
     if (!file || file.isDeleted) throw new NotFoundException('File was not found.');
     if (file.ownerId !== user.uid && (!user.email || !file.users.some((email) => email.toLowerCase() === user.email.toLowerCase()) ||
       isSharingExpiredForUser(file, user.email))) throw new ForbiddenException('You do not have permission to organize this file.');
+  }
+
+  /** Folder grants are checked against current owner settings, never a persistent ACL cache. */
+  async readable(file: CloudenceFileDocument | undefined, user: AuthenticatedUser, transaction?: Transaction,
+    cache = new Map<string, Promise<FolderSettings>>()): Promise<CloudenceFileDocument> {
+    try { this.assertReadable(file, user); return file; }
+    catch (error) { if (!(error instanceof ForbiddenException)) throw error; }
+    if (!file || file.versionParentId || file.isPurging || !user.email) throw new ForbiddenException('You do not have permission to access this file.');
+    let pending = cache.get(file.ownerId);
+    if (!pending) {
+      const ref = this.firebase.db().collection(FOLDERS_COLLECTION).doc(file.ownerId);
+      pending = (transaction ? transaction.get(ref) : ref.get()).then(snapshot => this.settings(snapshot.data()));
+      cache.set(file.ownerId, pending);
+    }
+    const settings = await pending;
+    const folder = settings.folders.find(value => value.id === settings.placements[file.id]);
+    if (!folder || folder.section !== folderSection(file.type) || !folder.sharedWith?.includes(user.email.trim().toLowerCase())) {
+      throw new ForbiddenException('You do not have permission to access this file.');
+    }
+    return file;
+  }
+
+  async share(user: AuthenticatedUser, id: string, recipients: unknown) {
+    if (!Array.isArray(recipients) || recipients.length > 50 || recipients.some(value => typeof value !== 'string')) throw new BadRequestException('Share with up to 50 email addresses.');
+    const users = [...new Set((recipients as string[]).map(value => value.trim().toLowerCase()))];
+    if (users.some(value => value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value === user.email.trim().toLowerCase())) throw new BadRequestException('Enter valid email addresses belonging to other people.');
+    const ref = this.ref(user);
+    return this.firebase.db().runTransaction(async transaction => {
+      const settings = this.settings((await transaction.get(ref)).data());
+      const folder = settings.folders.find(value => value.id === id);
+      if (!folder) throw new NotFoundException('Folder was not found.');
+      const index = this.firebase.db().collection(FOLDER_SHARES_COLLECTION).doc(id);
+      const indexed = (await transaction.get(index)).data();
+      if (indexed && indexed.ownerId !== user.uid) throw new ForbiddenException('Folder sharing belongs to a different owner.');
+      if (JSON.stringify(folder.sharedWith || []) !== JSON.stringify(users)) {
+        if (users.length) folder.sharedWith = users;
+        else delete folder.sharedWith;
+        transaction.set(ref, settings);
+        if (users.length) transaction.set(index, { ownerId: user.uid, users });
+        else transaction.delete(index);
+      }
+      return { folder };
+    });
+  }
+
+  async resolve(user: AuthenticatedUser, id: string) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new BadRequestException('Choose a valid folder.');
+    const own = await this.read(user);
+    const folder = own.folders.find(value => value.id === id);
+    if (folder) return { folder, settings: own, ownerId: user.uid, shared: false };
+    const index = (await this.firebase.db().collection(FOLDER_SHARES_COLLECTION).doc(id).get()).data();
+    if (!index || typeof index.ownerId !== 'string' || !index.users?.includes(user.email.trim().toLowerCase())) throw new NotFoundException('Shared folder was not found.');
+    const settings = this.settings((await this.firebase.db().collection(FOLDERS_COLLECTION).doc(index.ownerId).get()).data());
+    const shared = settings.folders.find(value => value.id === id && value.sharedWith?.includes(user.email.trim().toLowerCase()));
+    if (!shared) throw new NotFoundException('Shared folder was not found.');
+    return { folder: shared, settings, ownerId: index.ownerId as string, shared: true };
+  }
+
+  sharedResponse(folder: CloudenceFolder, ownerId: string) {
+    const { sharedWith: _recipients, ...safe } = folder;
+    return { ...safe, ownerId, readOnly: true as const };
+  }
+
+  async received(user: AuthenticatedUser, cursor?: string) {
+    if (cursor && !/^[a-zA-Z0-9_-]{1,128}$/.test(cursor)) throw new BadRequestException('Invalid shared folders page.');
+    let query = this.firebase.db().collection(FOLDER_SHARES_COLLECTION).where('users', 'array-contains', user.email.trim().toLowerCase()).orderBy(FieldPath.documentId()).limit(51);
+    if (cursor) query = query.startAfter(cursor);
+    const snapshot = await query.get();
+    const page = snapshot.docs.slice(0, 50);
+    const ownerIds = [...new Set(page.map(value => value.data().ownerId).filter((id): id is string => typeof id === 'string' && id !== user.uid))];
+    const owners = ownerIds.length ? await this.firebase.db().getAll(...ownerIds.map(id => this.firebase.db().collection(FOLDERS_COLLECTION).doc(id))) : [];
+    const states = new Map(owners.map((value, index) => [ownerIds[index], this.settings(value.data())]));
+    const folders = page.flatMap(value => {
+      const ownerId = value.data().ownerId as string;
+      const folder = states.get(ownerId)?.folders.find(folder => folder.id === value.id && folder.sharedWith?.includes(user.email.trim().toLowerCase()));
+      return folder ? [this.sharedResponse(folder, ownerId)] : [];
+    });
+    return { folders, nextFolderCursor: snapshot.docs.length > 50 ? page[page.length - 1].id : null };
   }
 
   private place(state: FolderSettings, file: CloudenceFileDocument, folderId: unknown) {
@@ -116,8 +196,7 @@ export class CloudenceFoldersService {
       const previous = JSON.stringify(state);
       const files = await Promise.all(ids.map(async (id) => {
         const file = (await transaction.get(this.firebase.db().collection(COLLECTION).doc(id))).data() as CloudenceFileDocument | undefined;
-        this.assertReadable(file, user);
-        return file;
+        return this.readable(file, user, transaction);
       }));
       const cleaned = await this.prune(transaction, user, state, new Map(files.map((file) => [file.id, file])));
       for (const file of files) this.place(state, file, folderId);
@@ -137,8 +216,8 @@ export class CloudenceFoldersService {
       if (!folder) { delete state.placements[id]; cleaned++; return; }
       const file = known.get(id) || (await transaction.get(this.firebase.db().collection(COLLECTION).doc(id))).data() as CloudenceFileDocument | undefined;
       try {
-        this.assertReadable(file, user);
-        if (folder.section !== folderSection(file.type)) { delete state.placements[id]; cleaned++; }
+        const readable = await this.readable(file, user, transaction);
+        if (folder.section !== folderSection(readable.type)) { delete state.placements[id]; cleaned++; }
       }
       catch (error) {
         if (!(error instanceof NotFoundException || error instanceof ForbiddenException)) throw error;

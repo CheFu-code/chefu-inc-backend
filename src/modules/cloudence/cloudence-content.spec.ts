@@ -13,6 +13,8 @@ import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { RuntimeLimitService } from '../../common/runtime-limit.service';
 import { CloudinaryStorageService } from '../../common/cloudinary-storage.service';
 import { CloudenceFileDocument } from './cloudence.types';
+import { COLLECTION } from './cloudence.constants';
+import { AppMilestonesService } from '../tracking/app-milestones.service';
 
 @Module({})
 class ContentTestModule {}
@@ -39,8 +41,10 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     publicId: 'chefu/cloudence/owner/private-id', resourceType: 'image', deliveryType: 'authenticated',
     users: ['friend@example.com'], createdAt: '', updatedAt: '',
   };
+  let folderShared = false;
   const service = new CloudenceService(
-    { db: () => ({ collection: () => ({ doc: () => ({ get: async () => ({ data: () => ({ ...file }) }) }) }) }) } as unknown as FirebaseAdminService,
+    { db: () => ({ collection: (name: string) => ({ doc: (id: string) => ({ get: async () => ({ data: () => name === COLLECTION ? { ...file } :
+      name === 'cloudenceFolders' && id === 'owner' && folderShared ? { folders: [{ id: 'shared-folder', section: 'images', sharedWith: ['folderfriend@example.com'] }], placements: { 'file-1': 'shared-folder' } } : undefined }) }) }) }) } as unknown as FirebaseAdminService,
     {} as RuntimeLimitService, {} as CloudinaryStorageService,
   );
   Reflect.defineMetadata('design:paramtypes', [CloudenceService], CloudenceController);
@@ -51,7 +55,7 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     request.user = { uid: identity, email: `${identity}@example.com`, roles: [] };
     return true;
   } }], CloudenceController);
-  const app = await NestFactory.create<NestExpressApplication>({ module: ContentTestModule, controllers: [CloudenceController], providers: [{ provide: CloudenceService, useValue: service }] }, { logger: false, abortOnError: false });
+  const app = await NestFactory.create<NestExpressApplication>({ module: ContentTestModule, controllers: [CloudenceController], providers: [{ provide: CloudenceService, useValue: service }, { provide: AppMilestonesService, useValue: { record: async () => {} } }] }, { logger: false, abortOnError: false });
   await app.listen(0, '127.0.0.1');
   const appAddress = app.getHttpServer().address();
   if (!appAddress || typeof appAddress === 'string') throw new Error('Test server did not bind');
@@ -82,6 +86,12 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     const head = await fetch(url, { method: 'HEAD', headers: { Authorization: 'Bearer owner' } });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');
+    folderShared = true;
+    const inherited = await fetch(url, { headers: { Authorization: 'Bearer folderfriend' } });
+    assert.equal(inherited.status, 200);
+    assert.equal(await inherited.text(), 'abcdef');
+    folderShared = false;
+    assert.equal((await fetch(url, { headers: { Authorization: 'Bearer folderfriend' } })).status, 403);
     const previousSecret = process.env.CLOUDENCE_DELIVERY_SECRET;
     t.after(() => {
       if (previousSecret === undefined) delete process.env.CLOUDENCE_DELIVERY_SECRET;
@@ -98,7 +108,7 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     assert.match(grant.headers.get('cache-control')!, /no-store/);
     assert.deepEqual(await grant.json(), { key: file.storageKey, name: file.name });
     assert.equal((await fetch(grantUrl, { headers: { ...workerHeaders, Authorization: 'Bearer friend' } })).status, 403);
-    assert.equal(upstreamRequests, 4, 'Delivery grants must not fetch storage content');
+    assert.equal(upstreamRequests, 5, 'Delivery grants must not fetch storage content');
   } finally {
     await app.close();
     origin.closeAllConnections();

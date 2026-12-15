@@ -24,13 +24,12 @@ export class CloudenceArchivesService {
   async prepare(user: AuthenticatedUser, input: ArchiveInput) {
     if (!input || Object.keys(input).some(key => !['fileIds', 'folderId'].includes(key)) ||
       (input.folderId !== undefined) === (input.fileIds !== undefined)) throw new BadRequestException('Choose files or one folder.');
-    let ids: string[], folderName: string | undefined;
+    let ids: string[], folderName: string | undefined, sourceOwner: string | undefined;
     const isFolder = input.folderId !== undefined;
     if (isFolder) {
       if (!validId(input.folderId)) throw new BadRequestException('Choose a valid folder.');
-      const settings = await this.folders.read(user);
-      const folder = settings.folders.find(value => value.id === input.folderId);
-      if (!folder) throw new NotFoundException('Folder was not found.');
+      const { folder, settings, shared, ownerId } = await this.folders.resolve(user, input.folderId);
+      if (shared) sourceOwner = ownerId;
       folderName = archiveName(folder.name);
       ids = Object.entries(settings.placements).filter(([, id]) => id === folder.id).map(([id]) => id);
     } else {
@@ -41,13 +40,15 @@ export class CloudenceArchivesService {
     if (ids.length > MAX_ARCHIVE_FILES) throw new BadRequestException(`ZIP downloads support up to ${MAX_ARCHIVE_FILES} files. Split this download into smaller selections.`);
     const documents: CloudenceFileDocument[] = [];
     let bytes = 0;
+    const accessCache = new Map();
     // Bounded metadata batches; never read file contents during preflight.
     for (let start = 0; start < ids.length; start += 100) {
       const snapshots = await this.firebase.db().getAll(...ids.slice(start, start + 100).map(id => this.firebase.db().collection(COLLECTION).doc(id)));
       for (const snapshot of snapshots) {
-        const file = snapshot.data() as CloudenceFileDocument | undefined;
-        try { this.folders.assertReadable(file, user); }
+        let file: CloudenceFileDocument;
+        try { file = await this.folders.readable(snapshot.data() as CloudenceFileDocument | undefined, user, undefined, accessCache); }
         catch (error) { if (isFolder) continue; throw error; }
+        if (sourceOwner && file.ownerId !== sourceOwner) continue;
         if (file.versionParentId || file.isPurging) { if (isFolder) continue; throw new NotFoundException('File was not found.'); }
         if (file.deliveryType !== 'authenticated') throw new BadRequestException('A file is awaiting protected-storage migration. Please try again later.');
         if (!Number.isSafeInteger(file.size) || file.size < 0) throw new BadRequestException('A file has invalid size metadata.');
