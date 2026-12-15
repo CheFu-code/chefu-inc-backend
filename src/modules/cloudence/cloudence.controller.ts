@@ -66,6 +66,13 @@ export class CloudenceController {
     return this.cloudence.upload(this.requireUser(request), buffer, name, file.mimetype, folderId, versionOf);
   }
 
+  @Post('upload-check')
+  checkUploadDuplicate(@Req() request: RequestWithUser, @Body() body: { sha256?: unknown; size?: unknown },
+    @Res({ passthrough: true }) response: Response) {
+    response.setHeader('Cache-Control', 'private, no-store');
+    return this.cloudence.checkUploadDuplicate(this.requireUser(request), body);
+  }
+
   @Get()
   list(
     @Req() request: RequestWithUser,

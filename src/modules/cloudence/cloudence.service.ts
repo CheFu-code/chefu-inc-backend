@@ -47,10 +47,10 @@ import {
   QUOTA_COLLECTION,
 } from "./cloudence.constants";
 import { isSharingExpiredForUser } from "./cloudence-sharing";
-import { findOwnedDuplicatesByHash } from "./cloudence-deduplication";
+import { findOwnedDuplicatesByHash, findOriginalDuplicate } from "./cloudence-deduplication";
 import { stripImageMetadata } from "./cloudence-image-sanitizer";
 import { CloudenceBillingService } from "./cloudence-billing.service";
-import { assertCloudenceUploadSize } from "./cloudence-upload-limits";
+import { assertCloudenceUploadSize, MAX_PLUS_UPLOAD_BYTES } from "./cloudence-upload-limits";
 import { ClamAvScannerService } from "../../common/clamav-scanner.service";
 import { assertNoSecretLeak } from "./cloudence-dlp";
 
@@ -111,6 +111,15 @@ export class CloudenceService {
     @Optional() private readonly malwareScanner?: ClamAvScannerService,
     @Optional() private readonly storageEmail?: CloudenceStorageEmailService,
   ) {}
+
+  async checkUploadDuplicate(user: AuthenticatedUser, body: { sha256?: unknown; size?: unknown }) {
+    if (typeof body?.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(body.sha256) ||
+        typeof body.size !== 'number' || !Number.isSafeInteger(body.size) || body.size <= 0 || body.size > MAX_PLUS_UPLOAD_BYTES) {
+      throw new BadRequestException('A valid SHA-256 fingerprint and file size are required.');
+    }
+    const file = await findOriginalDuplicate(this.firebaseAdmin.db(), user.uid, body.sha256.toLowerCase(), body.size);
+    return file ? { duplicate: true, name: file.name } : { duplicate: false };
+  }
 
   /**
    * Upload a file from a raw binary buffer (received via multipart/form-data through multer).
@@ -179,6 +188,7 @@ export class CloudenceService {
 
     // Compute cryptographic SHA-256 integrity checksum
     const sha256 = createHash("sha256").update(buffer).digest("hex");
+    const originalSha256 = buffer === rawBuffer ? sha256 : createHash("sha256").update(rawBuffer).digest("hex");
     const extension = this.extension(name);
     if (versionOf) {
       if (entitlement.plan !== '100gb') throw new ForbiddenException('Version history requires Pro Plus.');
@@ -202,6 +212,13 @@ export class CloudenceService {
       sha256,
     );
     if (duplicate) {
+      // A verified repeat teaches older records their original fingerprint without trusting client claims.
+      if (!duplicate.originalSha256) await this.firebaseAdmin.db().runTransaction(async tx => {
+        const ref = this.firebaseAdmin.db().collection(COLLECTION).doc(duplicate.id);
+        const current = (await tx.get(ref)).data() as CloudenceFileDocument | undefined;
+        if (current?.ownerId === user.uid && current.sha256 === sha256 && !current.originalSha256 && !current.isDeleted && !current.isPurging)
+          tx.update(ref, { originalSha256, originalSize: rawBuffer.length });
+      });
       const existingFolder = folderSettings?.placements[duplicate.id];
       return {
         ...this.toResponse(this.sanitizeFileForUser(duplicate, user), user),
@@ -257,6 +274,8 @@ export class CloudenceService {
       updatedAt: now,
       isDeleted: false,
       sha256,
+      originalSha256,
+      originalSize: rawBuffer.length,
     };
     let document: CloudenceFileDocument = partialDoc;
 

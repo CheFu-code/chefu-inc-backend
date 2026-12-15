@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { v2 as cloudinary } from 'cloudinary';
 import sharp from 'sharp';
@@ -23,6 +24,52 @@ import {
 } from '../../common/cloudinary-storage.service';
 
 const viewer = { uid: 'viewer', email: 'viewer@example.com', roles: ['user'] };
+
+test('upload preflight is owner-only, excludes unavailable files and validates fingerprint requests', async () => {
+  const hash = 'a'.repeat(64);
+  const f = fixture([
+    { ...file('foreign', 'other'), originalSha256: hash, originalSize: 10 },
+    { ...file('deleted'), originalSha256: hash, originalSize: 10, isDeleted: true },
+    { ...file('purging'), originalSha256: hash, originalSize: 10, isPurging: true },
+    { ...file('version'), originalSha256: hash, originalSize: 10, versionParentId: 'parent' },
+    { ...file('gone'), originalSha256: hash, originalSize: 10, storageDeletionStatus: 'complete' },
+  ]);
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: 10 }), { duplicate: false });
+  f.records.set('cloudenceFiles/own', { ...file('own'), originalSha256: hash, originalSize: 10 });
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash.toUpperCase(), size: 10 }), { duplicate: true, name: 'own.txt' });
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: 11 }), { duplicate: false });
+  for (const body of [{ sha256: 'bad', size: 1 }, { sha256: hash, size: -1 }, { sha256: hash, size: '10' }, { sha256: hash, size: 1.5 }])
+    await assert.rejects(f.service.checkUploadDuplicate(viewer, body), /valid SHA-256/);
+});
+
+test('original fingerprint recognizes sanitized images and never leaks internal fingerprints', async () => withUploadConfig(async () => {
+  const f = fixture();
+  const bytes = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#008080' } }).jpeg().withMetadata().toBuffer();
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const result = await f.service.upload(viewer, bytes, 'original.jpg', 'image/jpeg');
+  const stored = f.records.get(`cloudenceFiles/${result.id}`)!;
+  assert.equal(stored.originalSha256, hash);
+  assert.equal(stored.originalSize, bytes.length);
+  assert.notEqual(stored.sha256, hash);
+  assert.equal('originalSha256' in result, false);
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: bytes.length }), { duplicate: true, name: 'original.jpg' });
+  delete stored.originalSha256; delete stored.originalSize;
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: bytes.length }), { duplicate: false });
+  const repeat = await f.service.upload(viewer, bytes, 'renamed.jpg', 'image/jpeg');
+  assert.equal(repeat.duplicate, true);
+  assert.equal(f.records.get(`cloudenceFiles/${result.id}`)!.originalSha256, hash);
+}));
+
+test('legacy preflight matches unchanged bytes and verified repeats teach sanitized records their original fingerprint', async () => withUploadConfig(async () => {
+  const f = fixture();
+  const bytes = Buffer.from('legacy content');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  f.records.set('cloudenceFiles/old', { ...file('old'), sha256: hash, size: bytes.length });
+  assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: bytes.length }), { duplicate: true, name: 'old.txt' });
+  const result = await f.service.upload(viewer, bytes, 'renamed.txt', 'text/plain');
+  assert.equal(result.duplicate, true); assert.equal(f.uploads.length, 0);
+  assert.equal(f.records.get('cloudenceFiles/old')!.originalSha256, hash);
+}));
 
 function file(id: string, uid = viewer.uid, email = viewer.email): CloudenceFileDocument {
   return {
@@ -56,7 +103,7 @@ function fixture(
   const snapshot = (key: string) => {
     const value = records.get(key);
     const cloned = value ? structuredClone(value) : undefined;
-    return { exists: !!value, data: () => cloned };
+    return { id: key.split('/').at(-1), exists: !!value, data: () => cloned };
   };
   function write(key: string, data: Record<string, unknown>, merge = false) {
     if (key.startsWith('cloudence_quotas/')) operations.quotaWrites++;

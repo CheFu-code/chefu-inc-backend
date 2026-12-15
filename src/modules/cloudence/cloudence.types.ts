@@ -44,6 +44,9 @@ export type CloudenceFileDocument = {
   versions?: string[];
   protectedLinkRevision?: number;
   sha256?: string;
+  /** Server-calculated identity of bytes before image metadata removal/sanitization. */
+  originalSha256?: string;
+  originalSize?: number;
   shareExpiresAt?: string;
   shareExpiresAtByUser?: Record<string, string | null>;
 };
@@ -71,7 +74,7 @@ export type UpdateCloudenceFileInput = {
  */
 export type CloudenceFileResponse = {
   hasProtectedLinks?: boolean;
-  /** Set only by upload responses when an identical copy already exists in the target location. */
+  /** Set only by upload responses when an identical owned copy already exists. */
   duplicate?: boolean;
   /** Personal folder placement for the requesting user, when section context is supplied. */
   folderId?: string | null;

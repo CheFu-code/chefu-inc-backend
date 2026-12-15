@@ -10,6 +10,7 @@ import { CloudenceRetentionService } from './cloudence-retention.service';
 import { cleanupShard } from './cloudence-work';
 
 const content = (file: CloudenceFileDocument) => ({ size: file.size, sha256: file.sha256 || '', url: file.url,
+  originalSha256: file.originalSha256 || '', originalSize: file.originalSize || 0,
   storageProvider: file.storageProvider || 'cloudinary', storageKey: file.storageKey || '', publicId: file.publicId,
   resourceType: file.resourceType, deliveryType: file.deliveryType || 'authenticated' });
 

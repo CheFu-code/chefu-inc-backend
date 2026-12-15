@@ -1,6 +1,20 @@
 {
   "indexes": [
     {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "originalSha256", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cloudenceFiles", "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "sha256", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "cloudence_content_indexes", "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "ownerId", "order": "ASCENDING" },
