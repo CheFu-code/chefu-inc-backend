@@ -8,7 +8,7 @@ import { COLLECTION } from './cloudence.constants';
 import { isSharingExpiredForUser } from './cloudence-sharing';
 
 export type FolderSection = 'documents' | 'images' | 'media' | 'others';
-export type CloudenceFolder = { id: string; name: string; section: FolderSection; createdAt: string };
+export type CloudenceFolder = { id: string; name: string; section: FolderSection; createdAt: string; color?: string };
 export type FolderSettings = { folders: CloudenceFolder[]; placements: Record<string, string>; cleanupCursor?: string };
 export const MAX_BULK_MOVE = 50;
 const FOLDERS_COLLECTION = 'cloudenceFolders';
@@ -42,14 +42,19 @@ export class CloudenceFoldersService {
     return name;
   }
 
-  async save(user: AuthenticatedUser, input: { section?: string; name?: string; id?: string; remove?: boolean }) {
-    const name = input.remove ? undefined : this.name(input.name);
+  async save(user: AuthenticatedUser, input: { section?: string; name?: string; id?: string; remove?: boolean; color?: unknown }) {
+    const colorOnly = Boolean(input.id && !input.remove && input.name === undefined && input.color !== undefined);
+    const name = input.remove || colorOnly ? undefined : this.name(input.name);
+    if (input.color !== undefined && input.color !== null && (typeof input.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(input.color))) {
+      throw new BadRequestException('Choose a valid folder color.');
+    }
+    const color = typeof input.color === 'string' ? input.color.toLowerCase() : input.color;
     if (!input.id) this.assertSection(input.section);
     const ref = this.ref(user);
     return this.firebase.db().runTransaction(async (transaction) => {
       const state = this.settings((await transaction.get(ref)).data());
       const previous = JSON.stringify(state);
-      await this.prune(transaction, user, state);
+      if (!colorOnly) await this.prune(transaction, user, state);
       const existing = input.id ? state.folders.find((folder) => folder.id === input.id) : undefined;
       if (input.id && !existing) throw new NotFoundException('Folder was not found.');
       if (input.remove) {
@@ -57,13 +62,17 @@ export class CloudenceFoldersService {
         state.placements = Object.fromEntries(Object.entries(state.placements).filter(([, id]) => id !== input.id));
       } else {
         const section = existing?.section || input.section as FolderSection;
-        if (state.folders.some((folder) => folder.id !== input.id && folder.section === section && folder.name.toLowerCase() === name!.toLowerCase())) {
+        if (name !== undefined && state.folders.some((folder) => folder.id !== input.id && folder.section === section && folder.name.toLowerCase() === name.toLowerCase())) {
           throw new BadRequestException('A folder with that name already exists in this section.');
         }
-        if (existing) existing.name = name!;
+        if (existing) {
+          if (name !== undefined) existing.name = name;
+          if (color === null) delete existing.color;
+          else if (typeof color === 'string') existing.color = color;
+        }
         else {
           if (state.folders.length >= MAX_FOLDERS) throw new BadRequestException(`You can create up to ${MAX_FOLDERS} folders.`);
-          state.folders.push({ id: `folder_${randomUUID()}`, name: name!, section, createdAt: new Date().toISOString() });
+          state.folders.push({ id: `folder_${randomUUID()}`, name: name!, section, createdAt: new Date().toISOString(), ...(typeof color === 'string' ? { color } : {}) });
         }
       }
       // Replace the map: merge:true would retain placements removed by deleting a folder.

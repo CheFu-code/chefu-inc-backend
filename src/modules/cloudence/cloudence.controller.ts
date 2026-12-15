@@ -104,8 +104,8 @@ export class CloudenceController {
   }
 
   @Patch('folders/:id')
-  renameFolder(@Req() request: RequestWithUser, @Param('id') id: string, @Body() body: { name?: string }) {
-    return this.cloudence.folders.save(this.requireUser(request), { id, name: body.name });
+  renameFolder(@Req() request: RequestWithUser, @Param('id') id: string, @Body() body: { name?: string; color?: unknown }) {
+    return this.cloudence.folders.save(this.requireUser(request), { id, name: body.name, color: body.color });
   }
 
   @Delete('folders/:id')
