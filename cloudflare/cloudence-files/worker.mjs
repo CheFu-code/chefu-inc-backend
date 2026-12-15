@@ -85,6 +85,11 @@ export async function serveFile(request, env, fetchBackend = fetch) {
     if (!object) return reply(404, 'File was not found.');
     const contentType = object.httpMetadata?.contentType || 'application/octet-stream';
     headers.set('Content-Type', contentType);
+    // Native browser media viewers reload this URL for playback/seeking. Preserve
+    // their origin and permit same-origin media without enabling uploaded scripts.
+    if (/^(?:video|audio)\//i.test(contentType)) {
+      headers.set('Content-Security-Policy', "sandbox allow-same-origin; default-src 'none'; media-src 'self'; frame-ancestors 'none'");
+    }
     headers.set('Accept-Ranges', 'bytes');
     const attachment = url.searchParams.get('download') === '1' || /(?:html|svg|xml|javascript)/i.test(contentType);
     headers.set('Content-Disposition', `${attachment ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(grant.name).replace(/'/g, '%27')}`);

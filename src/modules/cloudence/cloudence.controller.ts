@@ -186,6 +186,12 @@ export class CloudenceController {
         if (name === 'content-length' && upstream.headers.has('content-encoding')) continue;
         if (value) response.setHeader(name, value);
       }
+      // A top-level media document creates its own audio/video element. Keep its
+      // origin for authenticated range requests, and permit only same-origin media.
+      // Scripts, frames and all other subresources remain blocked.
+      if (/^(?:video|audio)\//i.test(upstream.headers.get('content-type') || '')) {
+        response.setHeader('Content-Security-Policy', "sandbox allow-same-origin; default-src 'none'; media-src 'self'; frame-ancestors 'none'");
+      }
       const activeContent = /(?:html|svg|xml|javascript)/i.test(upstream.headers.get('content-type') || '');
       response.setHeader('Content-Disposition', `${download === '1' || activeContent ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`);
       if (request.method === 'HEAD' || !upstream.body || upstream.status === 416) {

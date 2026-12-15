@@ -33,6 +33,8 @@ import { CloudenceBookmarksController } from './cloudence-bookmarks.controller';
 import { CloudenceBookmarksService } from './cloudence-bookmarks.service';
 import { CloudenceArchivesController } from './cloudence-archives.controller';
 import { CloudenceArchivesService } from './cloudence-archives.service';
+import { CloudenceSharingDashboardService } from './cloudence-sharing-dashboard.service';
+import { CloudenceSharingDashboardController } from './cloudence-sharing-dashboard.controller';
 
 @Module({
   imports: [
@@ -43,6 +45,7 @@ import { CloudenceArchivesService } from './cloudence-archives.service';
     CloudflareR2StorageModule,
   ],
   controllers: [
+    CloudenceSharingDashboardController,
     CloudenceBookmarksController,
     CloudenceArchivesController,
     CloudenceOcrController,
@@ -57,6 +60,7 @@ import { CloudenceArchivesService } from './cloudence-archives.service';
     CloudencePublicLinksController,
   ],
   providers: [
+    CloudenceSharingDashboardService,
     CloudenceBookmarksService,
     CloudenceArchivesService,
     CloudenceOcrService,

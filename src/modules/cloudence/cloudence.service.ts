@@ -1543,6 +1543,7 @@ export class CloudenceService {
         ...(file.owner.avatar ? { avatar: file.owner.avatar } : {}),
       },
       isOwner: file.ownerId === user.uid,
+      ...(file.ownerId === user.uid && (file.protectedLinkRevision || 0) > 0 ? { hasProtectedLinks: true } : {}),
       users: file.users,
       createdAt: file.createdAt,
       updatedAt: file.updatedAt,

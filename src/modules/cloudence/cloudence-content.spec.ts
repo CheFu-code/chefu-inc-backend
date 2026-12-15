@@ -21,10 +21,11 @@ class ContentTestModule {}
 
 test('HTTP file content requires authorization, streams ranges, prevents shared caching, and never redirects to storage', async (t) => {
   let upstreamRequests = 0;
+  let contentType = 'image/png';
   const origin = createServer((request, response) => {
     upstreamRequests++;
     assert.equal(request.headers.authorization, undefined, 'User credentials must not be forwarded to storage');
-    response.setHeader('Content-Type', 'image/png');
+    response.setHeader('Content-Type', contentType);
     if (request.headers.range) {
       response.statusCode = 206;
       response.setHeader('Content-Range', 'bytes 0-2/6');
@@ -92,6 +93,19 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     assert.equal(await inherited.text(), 'abcdef');
     folderShared = false;
     assert.equal((await fetch(url, { headers: { Authorization: 'Bearer folderfriend' } })).status, 403);
+    for (const type of ['video/mp4', 'audio/mpeg']) {
+      contentType = type;
+      const media = await fetch(url, { headers: { Authorization: 'Bearer owner', Range: 'bytes=0-2' } });
+      assert.equal(media.status, 206);
+      assert.equal(media.headers.get('content-type'), type);
+      assert.match(media.headers.get('content-disposition')!, /^inline/);
+      const policy = media.headers.get('content-security-policy')!;
+      assert.match(policy, /sandbox allow-same-origin;/);
+      assert.match(policy, /media-src 'self';/);
+      assert.match(policy, /default-src 'none';/);
+      assert.doesNotMatch(policy, /allow-scripts/);
+      assert.equal(await media.text(), 'abc');
+    }
     const previousSecret = process.env.CLOUDENCE_DELIVERY_SECRET;
     t.after(() => {
       if (previousSecret === undefined) delete process.env.CLOUDENCE_DELIVERY_SECRET;
@@ -108,7 +122,7 @@ test('HTTP file content requires authorization, streams ranges, prevents shared 
     assert.match(grant.headers.get('cache-control')!, /no-store/);
     assert.deepEqual(await grant.json(), { key: file.storageKey, name: file.name });
     assert.equal((await fetch(grantUrl, { headers: { ...workerHeaders, Authorization: 'Bearer friend' } })).status, 403);
-    assert.equal(upstreamRequests, 5, 'Delivery grants must not fetch storage content');
+    assert.equal(upstreamRequests, 7, 'Delivery grants must not fetch storage content');
   } finally {
     await app.close();
     origin.closeAllConnections();

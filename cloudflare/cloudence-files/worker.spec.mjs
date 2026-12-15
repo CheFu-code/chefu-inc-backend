@@ -3,15 +3,15 @@ import test from 'node:test';
 import { serveFile } from './worker.mjs';
 
 function fixture() {
-  let allowed = true, status = 200, grants = 0, reads = 0, headReads = 0;
+  let allowed = true, status = 200, grants = 0, reads = 0, headReads = 0, contentType = 'image/png';
   const env = { BACKEND_ORIGIN: 'https://api.example.com', DELIVERY_SECRET: 's'.repeat(32),
     ALLOWED_ORIGINS: 'https://app.example.com', FILES: {
-      head: async () => { headReads++; return { size: 6, httpMetadata: { contentType: 'image/png' } }; },
+      head: async () => { headReads++; return { size: 6, httpMetadata: { contentType } }; },
       get: async (key, options) => {
         reads++;
         assert.equal(key, 'cloudence/owner/one');
         if (options?.range.get('Range') === 'bytes=99-') throw Error('Invalid range (10039)');
-        return { size: 6, httpMetadata: { contentType: 'image/png' },
+        return { size: 6, httpMetadata: { contentType },
           ...(options ? { range: { offset: 0, length: 3 } } : {}), body: options ? 'abc' : 'abcdef' };
       },
     } };
@@ -30,8 +30,35 @@ function fixture() {
   });
   return { env, request, serve: (req = request()) => serveFile(req, env, backend),
     deny: () => { allowed = false; }, setStatus: value => { status = value; },
+    setContentType: value => { contentType = value; },
     get grants() { return grants; }, get reads() { return reads; }, get headReads() { return headReads; } };
 }
+
+test('inline media permits its own playback and authenticated seeking without enabling scripts', async () => {
+  for (const type of ['video/mp4', 'audio/mpeg']) {
+    const f = fixture(); f.setContentType(type);
+    const response = await f.serve();
+    assert.equal(response.headers.get('content-type'), type);
+    assert.match(response.headers.get('content-disposition'), /^inline/);
+    const policy = response.headers.get('content-security-policy');
+    assert.match(policy, /sandbox allow-same-origin;/);
+    assert.match(policy, /media-src 'self';/);
+    assert.match(policy, /default-src 'none';/);
+    assert.doesNotMatch(policy, /allow-scripts/);
+    await response.text();
+    const seek = await f.serve(f.request({ headers: { Range: 'bytes=0-2' } }));
+    assert.equal(seek.status, 206);
+    assert.equal(seek.headers.get('content-range'), 'bytes 0-2/6');
+    assert.equal(await seek.text(), 'abc');
+    f.deny();
+    assert.equal((await f.serve(f.request({ headers: { Range: 'bytes=0-2' } }))).status, 403);
+  }
+  const f = fixture(); f.setContentType('text/html');
+  const active = await f.serve();
+  assert.match(active.headers.get('content-disposition'), /^attachment/);
+  assert.equal(active.headers.get('content-security-policy'), "sandbox; default-src 'none'; frame-ancestors 'none'");
+  await active.text();
+});
 
 test('Worker serves private R2 bytes after a fresh backend permission check on every request', async () => {
   const f = fixture();

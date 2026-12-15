@@ -25,6 +25,14 @@ blocks the next request; an authorized stream already in progress or downloaded
 copy cannot be recalled. Mobile's existing locally cached downloads still require
 a fresh authenticated metadata check before reuse.
 
+Inline audio/video responses retain their origin inside the CSP sandbox and allow
+`media-src 'self'` so the browser's native player can load and seek through the
+authenticated content URL. Scripts and other subresources remain blocked. Other
+file types retain the fully restricted sandbox; active content still downloads as
+an attachment. This policy is implemented in both the API fallback and the Worker,
+so deploy both when changing media delivery. Browser playback still depends on
+the uploaded file's codec being supported; this does not transcode uploads.
+
 ## Deploy
 
 1. Keep public access disabled on the existing R2 bucket. Set backend secrets:
