@@ -35,6 +35,7 @@ test('upload preflight is owner-only, excludes unavailable files and validates f
     { ...file('gone'), originalSha256: hash, originalSize: 10, storageDeletionStatus: 'complete' },
   ]);
   assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: 10 }), { duplicate: false });
+  assert.equal(f.fileQueries(), 1, 'a miss must not issue a second legacy-fingerprint query');
   f.records.set('cloudenceFiles/own', { ...file('own'), originalSha256: hash, originalSize: 10 });
   assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash.toUpperCase(), size: 10 }), { duplicate: true, name: 'own.txt' });
   assert.deepEqual(await f.service.checkUploadDuplicate(viewer, { sha256: hash, size: 11 }), { duplicate: false });
@@ -98,6 +99,7 @@ function fixture(
   let failTransactions = false;
   const versions = new Map<string, number>();
   let epoch = 0;
+  let fileQueries = 0;
   const operations = { quotaReads: 0, quotaWrites: 0 };
   const transactionReads: string[] = [];
   const snapshot = (key: string) => {
@@ -124,14 +126,16 @@ function fixture(
   function collection(name: string, filters: Array<(data: Record<string, unknown>) => boolean> = []) {
     return {
       doc: (id: string) => doc(`${name}/${id}`),
-      where: (field: string, op: string, value: unknown) => collection(name, [...filters, (data) =>
+      // Composite candidates are checked again by the production predicate;
+      // the fixture applies the owner equality, without copying SDK internals.
+      where: (field: string, op: string, value: unknown) => typeof field !== 'string' ? collection(name, filters) : collection(name, [...filters, (data) =>
         op === 'array-contains' ? (data[field] as unknown[]).includes(value) : data[field] === value]),
       orderBy: () => collection(name, filters),
       limit: () => collection(name, filters),
       select: () => collection(name, filters),
-      get: async () => ({ docs: [...records.entries()]
+      get: async () => { if (name === 'cloudenceFiles') fileQueries++; return ({ docs: [...records.entries()]
         .filter(([key, data]) => key.startsWith(`${name}/`) && filters.every((filter) => filter(data)))
-        .map(([key]) => snapshot(key)) }),
+        .map(([key]) => snapshot(key)) }); },
     };
   }
   const db = {
@@ -240,6 +244,7 @@ function fixture(
     service,
     records,
     operations,
+    fileQueries: () => fileQueries,
     transactionReads,
     authNames,
     authCalls,
@@ -449,6 +454,30 @@ test('quota lookup failures stop uploads before sending an asset to storage', as
   f.failTransactions();
   await assert.rejects(f.service.upload(viewer, Buffer.from('content'), 'test.txt', 'text/plain'), /Quota store unavailable/);
   assert.deepEqual(f.uploads, []);
+}));
+
+test('upload validation blocks executable extensions and disguised executable content', async () => withUploadConfig(async () => {
+  const f = fixture();
+  f.records.set('cloudence_quotas/viewer', { used: 0 });
+  const executable = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]);
+  const attempts = [
+    ['payload.exe', 'application/octet-stream'],
+    ['payload.EXE', 'application/octet-stream'],
+    ['payload.png', 'image/png'],
+    ['payload.txt', 'text/plain'],
+    ['payload.exe.txt', 'text/plain'],
+  ] as const;
+
+  for (const [name, contentType] of attempts) {
+    await assert.rejects(
+      f.service.upload(viewer, executable, name, contentType),
+      /blocked|Executable/,
+    );
+  }
+
+  assert.deepEqual(f.uploads, []);
+  assert.deepEqual(f.r2Uploads, []);
+  assert.equal(f.malwareScans.length, 0);
 }));
 
 test('malware detection rejects Cloudence uploads before writing them to storage', async () => withUploadConfig(async () => {
