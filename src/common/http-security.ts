@@ -2,9 +2,10 @@ import { NextFunction, Request, Response } from 'express';
 import { ForbiddenException } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { CHEFU_APP_HEADER } from '../modules/apps/app-registry';
-import { SESSION_COOKIE_NAME } from '../modules/auth/session.constants';
+import { ACCOUNT_SESSION_SLOT_COUNT, accountSessionSlotCookieName, SESSION_COOKIE_NAME } from '../modules/auth/session.constants';
 import { isAllowedCookieMutationOrigin } from './csrf-protection';
 import { CHECKOUT_COOKIE } from '../modules/store/checkout.validation';
+import { isAuthPath } from './auth-ingress';
 
 export function normalizeOrigin(origin: string) {
   if (!origin) return null;
@@ -20,7 +21,8 @@ export function isAllowedOrigin(origin: string | undefined, allowedOrigins: stri
   if (!origin) return true;
 
   try {
-    return allowedOrigins.includes(new URL(origin).origin);
+    const parsed = new URL(origin);
+    return origin === parsed.origin && parsed.origin !== 'null' && allowedOrigins.includes(origin);
   } catch {
     return false;
   }
@@ -41,7 +43,7 @@ export function configureCors(
         return;
       }
 
-      if (origin && dynamicOrigin) {
+      if (origin && normalizeOrigin(origin) === origin && origin !== 'null' && dynamicOrigin) {
         void dynamicOrigin(origin).then(
           allowed => callback(allowed ? null : new ForbiddenException('Origin is not allowed by CORS.'), allowed),
           error => callback(error),
@@ -57,18 +59,19 @@ export function configureCors(
       'If-None-Match',
       'Idempotency-Key',
       CHEFU_APP_HEADER,
+      'x-chefu-account',
       'x-api-key',
     ],
   });
 }
 
 export function createSecurityHeadersMiddleware() {
-  return (_request: Request, response: Response, next: NextFunction) => {
+  return (request: Request, response: Response, next: NextFunction) => {
     response.setHeader(
       'Content-Security-Policy',
       "base-uri 'self'; frame-ancestors 'self'; object-src 'none'; upgrade-insecure-requests",
     );
-    response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    response.setHeader('Referrer-Policy', isAuthPath(request.path) ? 'no-referrer' : 'strict-origin-when-cross-origin');
     response.setHeader(
       'Permissions-Policy',
       'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
@@ -88,7 +91,11 @@ export function createCookieCsrfMiddleware(allowedOrigins: string[], dynamicOrig
     const isStateChangingMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
       request.method,
     );
-    const hasSessionCookie = Boolean(request.cookies?.[SESSION_COOKIE_NAME]);
+    const hasSessionCookie = Boolean(request.cookies?.[SESSION_COOKIE_NAME]) ||
+      Array.from({ length: ACCOUNT_SESSION_SLOT_COUNT }, (_, slot) => accountSessionSlotCookieName(slot))
+        .some(name => Boolean(request.cookies?.[name])) ||
+      ['chefu_trusted_device', '__Host-chefu_trusted_device', 'chefu_trusted_device_challenge', 'chefu_account_deletion_challenge']
+        .some(name => Boolean(request.cookies?.[name]));
     const normalizedPath = request.path.toLowerCase().replace(/\/+$/, '');
     const isCheckoutMutation = normalizedPath.startsWith('/store/checkout/') && normalizedPath !== '/store/checkout/webhook';
     if (

@@ -12,7 +12,7 @@ import { trustedBrowserStatus } from './trusted-browser-status';
 // Exercise the real session and device-trust methods, replacing only external
 // Firebase/email dependencies. No emails or production requests are issued.
 function setup() {
-    process.env.AUTH_TRUSTED_DEVICE_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
+    process.env.AUTH_SESSION_SECRET = 'test-only-trusted-browser-signing-key-32-characters';
     const uid = 'alice';
     const signed = generateDeviceToken();
     const token = signed.cookie;
@@ -64,7 +64,7 @@ function setup() {
         resolveSessionAppId: () => 'root',
         ensureUserProfile: async () => { },
         consumeSignupSignInAlertSuppression: async () => false,
-        getUserProfile: async () => ({ roles: [], fullname: 'Alice', securityEmailsEnabled: true }),
+        getUserProfile: async () => ({ apps: {}, roles: [], fullname: 'Alice', securityEmailsEnabled: true }),
         sendThrottledSignInNotification: async () => { alerts++; },
     });
     const request: any = { socket: { remoteAddress: "127.0.0.1" }, path: "/auth/session", method: "POST", cookies: { [TRUSTED_DEVICE_COOKIE_NAME]: token, [SESSION_COOKIE_NAME]: 'test-session' }, headers: { 'user-agent': 'Test Browser' } };

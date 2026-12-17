@@ -48,12 +48,12 @@ export abstract class AuthAccountRoutes extends AuthControllerBase {
     @Post('accounts/switch')
     @HttpCode(200)
     async switchAccount(
-        @Body() body: { slot?: number },
+        @Body() body: { slot?: number; expectedEmail?: string },
         @Req() request: Request,
         @Res({ passthrough: true }) response: Response,
     ) {
-        const slot = Number(body.slot);
-        if (!Number.isInteger(slot) || slot < 0 || slot >= ACCOUNT_SESSION_SLOT_COUNT) {
+        const slot = body?.slot;
+        if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= ACCOUNT_SESSION_SLOT_COUNT) {
             throw new BadRequestException('Invalid account slot.');
         }
         const targetCookie = request.cookies?.[accountSessionSlotCookieName(slot)];
@@ -62,6 +62,10 @@ export abstract class AuthAccountRoutes extends AuthControllerBase {
         const auth = this.firebaseAdmin.auth();
         const target = await auth.verifySessionCookie(targetCookie, true);
         if (!target.uid || !target.email) throw new UnauthorizedException('Invalid saved account.');
+        if (body.expectedEmail !== undefined && (typeof body.expectedEmail !== 'string' ||
+            body.expectedEmail.toLowerCase() !== target.email.toLowerCase())) {
+            throw new UnauthorizedException('Saved accounts changed. Choose your account again.');
+        }
         const targetPhone = phoneContact(await this.getUserProfile(target.email, request));
         const read = accountSessionReader(auth, { cookie: targetCookie, identity: { uid: target.uid, email: target.email } });
         const currentCookie = request.cookies?.[SESSION_COOKIE_NAME];
@@ -78,21 +82,26 @@ export abstract class AuthAccountRoutes extends AuthControllerBase {
     }
 
     @Delete('accounts/:slot')
-    @UseGuards(AuthGuard)
     @HttpCode(200)
     async removeAccount(
         @Param('slot') rawSlot: string,
         @Res({ passthrough: true }) response: Response,
         @Req() request?: Request,
+        @Body() body?: { expectedEmail?: string },
     ) {
         const slot = Number(rawSlot);
-        if (!Number.isInteger(slot) || slot < 0 || slot >= ACCOUNT_SESSION_SLOT_COUNT) {
+        if (!/^[0-7]$/.test(rawSlot) || !Number.isInteger(slot) || slot < 0 || slot >= ACCOUNT_SESSION_SLOT_COUNT) {
             throw new BadRequestException('Invalid account slot.');
         }
         const removed = new Set([slot]);
         if (request) {
             const slots = await readAccountSlots(request.cookies, accountSessionReader(this.firebaseAdmin.auth()));
-            const uid = slots.find(saved => saved.slot === slot)?.identity?.uid;
+            const identity = slots.find(saved => saved.slot === slot)?.identity;
+            if (body?.expectedEmail !== undefined && (typeof body.expectedEmail !== 'string' ||
+                (identity && identity.email.toLowerCase() !== body.expectedEmail.toLowerCase()))) {
+                throw new BadRequestException('Saved accounts changed. Choose your account again.');
+            }
+            const uid = identity?.uid;
             if (uid) for (const saved of slots) if (saved.identity?.uid === uid) removed.add(saved.slot);
         }
         for (const savedSlot of removed) {
@@ -127,12 +136,14 @@ export abstract class AuthAccountRoutes extends AuthControllerBase {
                         [resolvedAppId]: {
                             enabled: false,
                             revokedAt: FieldValue.serverTimestamp(),
+                            oauthRevokedAfter: Math.floor(Date.now() / 1000),
                         },
                     },
                 },
                 { merge: true },
             );
 
+        await this.securityEvents.revokeAppAccess(request.user.uid, resolvedAppId);
         return { ok: true, appId: resolvedAppId };
     }
 

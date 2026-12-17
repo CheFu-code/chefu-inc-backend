@@ -1,3 +1,4 @@
+import { authUpstreamFetch } from './auth-upstream';
 import { BadGatewayException, BadRequestException, Inject, InternalServerErrorException, Logger, UnauthorizedException } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
@@ -96,7 +97,7 @@ export class AuthCoreBase {
             ? Math.min(Math.max(maxAgeSeconds, 60), 24 * 60 * 60)
             : 5 * 60;
         const now = Math.floor(Date.now() / 1000);
-        if (!authTime || now - authTime > safeMaxAgeSeconds) {
+        if (!Number.isSafeInteger(authTime) || !authTime || authTime > now + 60 || now - authTime > safeMaxAgeSeconds) {
             throw new UnauthorizedException('Recent sign-in required.');
         }
     }
@@ -226,7 +227,7 @@ export class AuthCoreBase {
     }
     protected async exchangeCustomTokenForIdToken(customToken: string) {
         const apiKey = this.getFirebaseWebApiKey();
-        const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`, {
+        const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: customToken, returnSecureToken: true }),

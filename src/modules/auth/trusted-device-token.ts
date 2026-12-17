@@ -12,7 +12,7 @@ export const deviceMilliseconds = (value: unknown): number => {
 };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const signature = (payload: string) => {
-    const secret = process.env.AUTH_SESSION_SECRET;
+    const secret = process.env.AUTH_SESSION_SECRET || process.env.SESSION_COOKIE_SECRET;
     if (!secret || secret.length < 32)
         throw new ServiceUnavailableException('Browser trust is unavailable.');
     return createHmac('sha256', secret).update(`chefu-trusted-browser:v2:${payload}`).digest('base64url');

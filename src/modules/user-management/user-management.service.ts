@@ -233,6 +233,7 @@ export class UserManagementService {
           tx.update(profile, {
             [`apps.${appId}.enabled`]: change.appEnabled,
             [`apps.${appId}.updatedAt`]: FieldValue.serverTimestamp(),
+            ...(change.appEnabled === false ? { [`apps.${appId}.oauthRevokedAfter`]: Math.floor(Date.now() / 1000) } : {}),
           });
           tx.set(appProfile, {
             appId,
@@ -253,6 +254,7 @@ export class UserManagementService {
       }
       if (change.disabled !== undefined)
         await auth.updateUser(uid, { disabled: change.disabled });
+      if (appId && change.appEnabled === false) await this.security.revokeAppAccess(uid, appId);
       if (change.role !== undefined || change.disabled === true || change.revokeSessions === true) {
         await auth.revokeRefreshTokens(uid);
         await this.security.publishSubjectRevocation({

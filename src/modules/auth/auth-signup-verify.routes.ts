@@ -27,18 +27,13 @@ export abstract class AuthSignupVerifyRoutes extends AuthSignupSendRoutes {
         @Req() request: Request,
         @Res({ passthrough: true }) response: Response,
     ) {
-        if (typeof body.email !== 'string' || !body.email.trim()) {
+        if (typeof body?.email !== 'string' || !body.email.trim()) {
             throw new BadRequestException('Email address is required.');
         }
         const email = body.email.trim().toLowerCase();
-        const sessionAppId = await this.resolveSessionAppId(chefuApp);
-        const code = body.code?.trim() || '';
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
         const password = typeof body.password === 'string' ? body.password : '';
-        const displayName = String(body.displayName || '').trim();
-        const registrationMetadata = {
-            ...normalizeRegistrationMetadata(body.metadata),
-            ...await resolveRegistrationOrigin(sessionAppId, body.returnTo, this.appsService, request.headers['user-agent']),
-        };
+        const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
         if (email.length > 254 || !isEmail(email)) {
             throw new BadRequestException('Enter a valid email address.');
         }
@@ -51,6 +46,11 @@ export abstract class AuthSignupVerifyRoutes extends AuthSignupSendRoutes {
         if (!displayName || displayName.length > 120) {
             throw new BadRequestException('Enter a name up to 120 characters.');
         }
+        const sessionAppId = await this.resolveSessionAppId(chefuApp);
+        const registrationMetadata = {
+            ...normalizeRegistrationMetadata(body.metadata),
+            ...await resolveRegistrationOrigin(sessionAppId, body.returnTo, this.appsService, request.headers['user-agent']),
+        };
         await this.enforceAuthRateLimit(email, request.ip || 'unknown');
 
         const ref = this.firebaseAdmin.db()

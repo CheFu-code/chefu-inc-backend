@@ -34,5 +34,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:security
+      - run: npm run test:sso-hardening
       - run: npm run test:liftwise
       - run: npm run test:cloudence

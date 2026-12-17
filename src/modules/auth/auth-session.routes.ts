@@ -9,6 +9,8 @@ import { phoneContact } from './phone-contact';
 import { ADMIN_ROLE } from './roles';
 import { SESSION_COOKIE_NAME } from './session.constants';
 import { AuthPasswordSessionRoutes } from './auth-password-session.routes';
+import { openMfaCredential } from './mfa-pending-credential';
+import { assertRecentCredentialChange } from './recent-auth';
 
 export abstract class AuthSessionRoutes extends AuthPasswordSessionRoutes {
     @Get('session/status')
@@ -73,7 +75,8 @@ export abstract class AuthSessionRoutes extends AuthPasswordSessionRoutes {
         },
         @Req() request: Request,
     ) {
-        const email = String(body.email || '').trim().toLowerCase();
+        const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        openMfaCredential(body?.mfaPendingCredential, email, true);
         await this.enforceAuthRateLimit(email, request.ip || 'unknown');
 
         return this.mfaBackupCodes.consumeBackupCode({
@@ -89,6 +92,7 @@ export abstract class AuthSessionRoutes extends AuthPasswordSessionRoutes {
     async generateBackupCodes(
         @Req() request: Request & { user?: AuthenticatedUser },
     ) {
+        assertRecentCredentialChange(request.user?.authTime);
         return this.mfaBackupCodes.generateBackupCodes({
             email: request.user?.email,
             uid: request.user?.uid,

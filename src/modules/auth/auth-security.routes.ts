@@ -63,11 +63,21 @@ export abstract class AuthSecurityRoutes extends AuthFactorRoutes {
         reason?: string;
         uid?: string;
     }) {
+        const uid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+        const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if ((!uid && !email) || uid.length > 128 || email.length > 254 ||
+            (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 120))) {
+            throw new BadRequestException('Provide a valid account and revocation reason.');
+        }
+        const auth = this.firebaseAdmin.auth();
+        const target = uid ? await auth.getUser(uid) : await auth.getUserByEmail(email);
+        if (email && target.email?.toLowerCase() !== email) throw new BadRequestException('Account identifiers do not match.');
+        await auth.revokeRefreshTokens(target.uid);
         const event = await this.securityEvents.publishSubjectRevocation({
             actor: request.user?.uid || request.user?.email || 'admin',
-            email: body.email,
+            email: target.email,
             reason: body.reason || 'admin_session_terminated',
-            uid: body.uid,
+            uid: target.uid,
         });
         this.logger.warn(JSON.stringify({
             event: 'security_subject_revoked',

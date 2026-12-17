@@ -5,7 +5,7 @@ These changes apply to the shared auth backend, including CheFu Account and SSO 
 | Operation | Before | After |
 | --- | --- | --- |
 | Password browser session | Minted an unused custom token | Uses the verified ID token directly |
-| Non-admin session profile lookups | Two `getUserProfile` reads | One fresh read after profile synchronization |
+| Session profile lookups | Access check and final metadata | Retains both checks; the first enforces app suspension before writes |
 | Profile persistence | Two sequential commits | One atomic batch containing the same two merge writes |
 | Signup welcome email | Response waited for delivery request | Runs after successful response, with a 10-second timeout |
 
@@ -15,7 +15,7 @@ Revocation checks, recent-sign-in enforcement, verified-email checks, MFA, trust
 
 ## Cost and delivery
 
-Normal non-admin session creation removes one Firestore document read. Batching retains the same two billable profile writes; it reduces sequential network round trips, not write billing. No queue, scheduled job, new database counter, retry loop or hosting change was added.
+The earlier one-profile-read optimization was superseded by app suspension enforcement. Session creation currently reads the profile for app access before persistence and again for fresh metadata after synchronization. Batching retains the same two billable profile writes; it reduces sequential network round trips, not write billing. The December 2026 hardening does not add normal sign-in/refresh database operations. Its approved revocation-event exceptions are documented in [the scaling runbook](auth-scaling-runbook.md#december-2026-sso-hardening).
 
 Welcome requests use a hashed account UID as the Resend idempotency key. Resend deduplicates matching keys for 24 hours ([provider documentation](https://resend.com/docs/dashboard/emails/idempotency-keys)). Welcome delivery remains best effort: process shutdown after response can lose this informational email. Failures are logged and do not invalidate a completed signup. Guaranteed delivery would require a durable queue/outbox, deliberately omitted here to avoid extra infrastructure and writes.
 
@@ -23,7 +23,7 @@ Welcome requests use a hashed account UID as the Resend idempotency key. Resend 
 
 CheFu Account's login and registration pages check `/auth/session/status` before mounting their forms. A verified session continues to the already allowlisted destination, including an unchanged OAuth authorization URL (state, nonce, PKCE and callback remain intact). Explicit `prompt` requests and auth-page destinations do not auto-continue. A missing, expired, revoked or unverified session shows the normal form; network failures and the 3-second client timeout also fall back to the form.
 
-The status endpoint verifies the HttpOnly session cookie with revocation checking and returns only an authentication boolean, with `private, no-store`. It performs no profile synchronization, session renewal, email sending or application database writes. Ordinary apps need no profile read; Admin requires current roles. Existing API rate limits still apply, including their configured storage costs. Only concurrent browser checks are coalesced; decisions are never persisted or cached across navigation/logout. The check runs in the browser to support API-host-only cookies, not just cookies shared with the Account domain.
+The status endpoint verifies the HttpOnly session cookie with revocation checking and returns an authentication boolean and contact summary, with `private, no-store`. It performs no profile synchronization, session renewal, email sending or application database writes. Its existing profile read enforces app suspension; Admin also requires current roles. Existing API rate limits still apply, including their configured storage costs. Only concurrent browser checks are coalesced; decisions are never persisted or cached across navigation/logout. The check runs in the browser to support API-host-only cookies, not just cookies shared with the Account domain.
 
 The existing `/oauth/authorize` endpoint still independently validates the session and registered client/redirect/PKCE before issuing a code. Target resources continue to enforce their own authorization. This is session reuse, not an extension of session expiry. Both the backend and Account app must be deployed. Browsers/private sessions without the existing cookie must sign in normally.
 

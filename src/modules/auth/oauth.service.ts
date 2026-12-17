@@ -31,6 +31,8 @@ import { SecurityEventsService } from './security-events.service';
 import { SESSION_COOKIE_NAME } from './session.constants';
 import { sharedGender } from './shared-profile';
 import { readAuthUserProfile } from './auth-user-profile';
+import { assertOAuthInput, parseOAuthJwt } from './oauth-input';
+import { assertOAuthSigningKey } from './oauth-signing-key';
 
 type OAuthCodeDocument = {
   appId: string;
@@ -51,6 +53,7 @@ type OAuthCodeDocument = {
 
 type RefreshTokenDocument = {
   appId: string;
+  authTime?: number;
   clientId: string;
   dpopJkt?: string | null;
   email: string;
@@ -70,6 +73,7 @@ type RefreshTokenDocument = {
 };
 
 type TokenClaims = {
+  auth_time?: number;
   act?: {
     client_id?: string;
     sub: string;
@@ -339,6 +343,7 @@ export class OAuthService {
   }
 
   async token(body: TokenPayload, request: Request, dpop?: string) {
+    assertOAuthInput(body);
     if (body.grant_type === 'authorization_code') {
       return this.exchangeCode(body, request, dpop);
     }
@@ -367,9 +372,13 @@ export class OAuthService {
       throw new BadRequestException('code_challenge and redirect_uri are required.');
     }
 
+    if (params.prompt === 'login' || params.prompt === 'select_account') {
+      return { redirectTo: this.buildLoginRedirect(params, client) };
+    }
     const decoded = await this.getSessionUser(request);
 
     if (!decoded) {
+      if (params.prompt === 'none') this.redirectError(params, 'login_required', 'Sign-in is required.', client);
       return {
         redirectTo: this.buildLoginRedirect(params, client),
       };
@@ -540,7 +549,7 @@ export class OAuthService {
       return data;
     });
 
-    const roles = await this.getUserRoles(codeDoc.email);
+    const roles = await this.getUserRoles(codeDoc.email, codeDoc.appId, codeDoc.authTime);
     const issuedAtSeconds = Math.floor(Date.now() / 1000);
     const commonTokenClaims = {
       cnf: dpopProof ? { jkt: dpopProof.jkt } : undefined,
@@ -548,6 +557,7 @@ export class OAuthService {
     };
     const accessToken = this.signJwt({
       ...commonTokenClaims,
+      auth_time: codeDoc.authTime,
       app: codeDoc.appId,
       aud: this.issuer,
       client_id: client.id,
@@ -564,6 +574,7 @@ export class OAuthService {
       typ: 'access_token',
     });
     const idToken = this.signJwt({
+      auth_time: codeDoc.authTime,
       aud: client.id,
       email: codeDoc.email,
       exp: issuedAtSeconds + this.tokenTtlSeconds,
@@ -580,6 +591,7 @@ export class OAuthService {
     const refreshToken = this.issueRefreshTokens ||
       this.persistentMobileClientIds.has(client.id)
       ? await this.issueRefreshToken({
+        authTime: codeDoc.authTime,
         appId: codeDoc.appId,
         clientId: client.id,
         dpopJkt: dpopProof?.jkt || null,
@@ -736,7 +748,7 @@ export class OAuthService {
       throw new UnauthorizedException('DPoP proof required.');
     }
 
-    const record = await this.firebaseAdmin.db().runTransaction(async transaction => {
+    const outcome = await this.firebaseAdmin.db().runTransaction(async transaction => {
       const snapshot = await transaction.get(refreshRef);
 
       if (!snapshot.exists) {
@@ -755,17 +767,9 @@ export class OAuthService {
           'reuse_detected',
           now,
         );
-        this.logger.warn(
-          JSON.stringify({
-            event: 'oauth_refresh_token_reuse_detected',
-            clientId: client.id,
-            familyIdHash: hashForAudit(current.familyId),
-            uidHash: hashForAudit(current.uid),
-            emailHash: hashForAudit(current.email),
-            ...auditRequestContext(request),
-          }),
-        );
-        throw new UnauthorizedException('Refresh token reuse detected.');
+        // Throwing here would roll back the queued family revocations. Return
+        // an outcome so Firestore commits before the request is rejected.
+        return { replay: true as const, record: current };
       }
 
       if (current.revokedAt || current.expiresAt <= now) {
@@ -793,12 +797,26 @@ export class OAuthService {
         usedAt: null,
       });
 
-      return current;
+      return { replay: false as const, record: current };
     });
+
+    const { record } = outcome;
+    if (outcome.replay) {
+      this.logger.warn(JSON.stringify({
+        event: 'oauth_refresh_token_reuse_detected',
+        clientId: client.id,
+        familyIdHash: hashForAudit(record.familyId),
+        uidHash: hashForAudit(record.uid),
+        emailHash: hashForAudit(record.email),
+        ...auditRequestContext(request),
+      }));
+      throw new UnauthorizedException('Refresh token reuse detected.');
+    }
 
     const issuedAtSeconds = Math.floor(Date.now() / 1000);
     const accessToken = this.signJwt({
       app: record.appId,
+      auth_time: record.authTime ?? 0,
       aud: this.issuer,
       client_id: client.id,
       cnf: record.dpopJkt ? { jkt: record.dpopJkt } : undefined,
@@ -859,6 +877,8 @@ export class OAuthService {
         aud: audience,
         client_id: body.client_id,
         email: subjectClaims.email,
+        auth_time: subjectClaims.auth_time ?? subjectClaims.iat,
+        app: subjectClaims.app,
         exp: issuedAtSeconds + this.internalTokenTtlSeconds,
         gty: 'token_exchange',
         iat: issuedAtSeconds,
@@ -920,6 +940,10 @@ export class OAuthService {
   }
 
   private async validateAuthorizeParams(params: AuthorizeParams) {
+    assertOAuthInput(params);
+    if (params.prompt && !['none', 'login', 'select_account'].includes(params.prompt)) {
+      throw new BadRequestException('Unsupported prompt.');
+    }
     if (params.response_type !== 'code') {
       throw new BadRequestException('response_type must be code.');
     }
@@ -1009,7 +1033,8 @@ export class OAuthService {
     if (!sessionCookie) return null;
 
     try {
-      return await this.firebaseAdmin.auth().verifySessionCookie(sessionCookie, true);
+      const decoded = await this.firebaseAdmin.auth().verifySessionCookie(sessionCookie, true);
+      return decoded.uid && decoded.email && decoded.email_verified === true ? decoded : null;
     } catch {
       return null;
     }
@@ -1018,6 +1043,7 @@ export class OAuthService {
   private buildLoginRedirect(params: AuthorizeParams, client: ChefuOauthClient) {
     const loginUrl = new URL('/login', this.accountUrl);
     loginUrl.searchParams.set('app', client.appId);
+    if (params.prompt === 'login' || params.prompt === 'select_account') loginUrl.searchParams.set('prompt', params.prompt);
     loginUrl.searchParams.set('returnTo', `${this.issuer}/oauth/authorize?${new URLSearchParams({
       ...(params.client_id ? { client_id: params.client_id } : {}),
       ...(params.code_challenge ? { code_challenge: params.code_challenge } : {}),
@@ -1072,12 +1098,12 @@ export class OAuthService {
       let privateKey: KeyObject;
       try {
         privateKey = createPrivateKey(configuredPrivateKey);
+        assertOAuthSigningKey(privateKey);
       } catch (err) {
         this.logger.error(
           JSON.stringify({
             event: 'invalid_oauth_private_key',
             hint: 'OAUTH_PRIVATE_KEY is not a supported PEM or base64-encoded PEM. Ensure it contains a PEM block (-----BEGIN ...-----) or is a base64 encoding of a PEM.',
-            sample: this.maskForLog(configuredPrivateKeyRaw),
           }),
         );
 
@@ -1142,6 +1168,12 @@ export class OAuthService {
       privateKey?: string;
       status?: SigningKeyStatus;
     }>;
+    if (!Array.isArray(parsed) || !parsed.length || parsed.length > 10 ||
+        parsed.some(item => !item || typeof item.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(item.kid) ||
+          typeof item.privateKey !== 'string' || (item.status && !['active', 'next', 'retiring'].includes(item.status))) ||
+        new Set(parsed.map(item => item.kid)).size !== parsed.length) {
+      throw new Error('Invalid OAuth signing-key configuration.');
+    }
 
     const keys = parsed
       .map(item => {
@@ -1149,6 +1181,7 @@ export class OAuthService {
         const normalized = this.normalizePrivateKey(item.privateKey);
         try {
           const privateKey = createPrivateKey(normalized);
+          assertOAuthSigningKey(privateKey);
           return {
             kid: item.kid,
             privateKey,
@@ -1160,10 +1193,9 @@ export class OAuthService {
             JSON.stringify({
               event: 'invalid_oauth_signing_key_in_json',
               kid: item.kid,
-              sample: this.maskForLog(item.privateKey),
             }),
           );
-          return null;
+          throw new Error('Invalid OAuth signing key.');
         }
       })
       .filter((key): key is SigningKey => Boolean(key));
@@ -1243,13 +1275,6 @@ export class OAuthService {
     }
 
     return key;
-  }
-
-  private maskForLog(raw?: string) {
-    if (!raw) return '';
-    const s = String(raw).replace(/\s+/g, ' ');
-    if (s.length <= 80) return s.replace(/(.{10}).+(.{10})/, '$1...$2');
-    return `${s.slice(0, 40)}...${s.slice(-40)}`;
   }
 
   private async verifyTokenEndpointDpopProof(request: Request, dpop?: string) {
@@ -1337,7 +1362,7 @@ export class OAuthService {
       proof.htm !== expectedHtm.toUpperCase() ||
       proof.htu !== expectedHtu ||
       typeof proof.jti !== 'string' ||
-      !proof.jti ||
+      !proof.jti || proof.jti.length > 256 ||
       typeof proof.iat !== 'number' ||
       !Number.isInteger(proof.iat) ||
       proof.iat < now - 300 ||
@@ -1356,7 +1381,9 @@ export class OAuthService {
     }
 
     const jkt = this.jwkThumbprint(header.jwk);
-    await this.enforceReplayCache(`dpop:${jkt}:${proof.jti}`, 300);
+    // Retain replay protection for the entire accepted proof lifetime, including
+    // future iat within clock skew. Operation count remains one reservation.
+    await this.enforceReplayCache(`dpop:${jkt}:${proof.jti}`, Math.max(1, proof.iat + 301 - now));
 
     return {
       jkt,
@@ -1366,6 +1393,7 @@ export class OAuthService {
 
   private async issueRefreshToken({
     appId,
+    authTime,
     clientId,
     dpopJkt,
     email,
@@ -1375,6 +1403,7 @@ export class OAuthService {
     uid,
   }: {
     appId: string;
+    authTime?: number;
     clientId: string;
     dpopJkt?: string | null;
     email: string;
@@ -1393,6 +1422,7 @@ export class OAuthService {
 
     await this.refreshTokens().doc(tokenHash).set({
       appId,
+      ...(authTime ? { authTime } : {}),
       clientId,
       createdAt: FieldValue.serverTimestamp(),
       dpopJkt: dpopJkt || null,
@@ -1423,7 +1453,7 @@ export class OAuthService {
     now: number,
   ) {
     const snapshot = await transaction.get(
-      this.refreshTokens().where('familyId', '==', familyId),
+      this.refreshTokens().where('familyId', '==', familyId).where('usedAt', '==', null).where('revokedAt', '==', null),
     );
 
     snapshot.docs.forEach(doc => {
@@ -1477,9 +1507,11 @@ export class OAuthService {
       claims.sub !== client.id ||
       claims.aud !== `${this.issuer}/oauth/token` ||
       typeof claims.jti !== 'string' ||
-      !claims.jti ||
+      !claims.jti || claims.jti.length > 256 ||
       typeof claims.iat !== 'number' ||
       typeof claims.exp !== 'number' ||
+      !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp) ||
+      claims.iat <= 0 || claims.exp <= claims.iat ||
       claims.iat > now + this.clockSkewSeconds ||
       claims.exp <= now ||
       claims.exp - claims.iat > 300
@@ -1489,7 +1521,7 @@ export class OAuthService {
 
     await this.enforceReplayCache(
       `client_assertion:${client.id}:${claims.jti}`,
-      300,
+      Math.max(1, claims.exp - now),
     );
   }
 
@@ -1572,22 +1604,7 @@ export class OAuthService {
   }
 
   private parseJwt(token: string) {
-    const segments = token.split('.');
-    if (segments.length !== 3) {
-      throw new UnauthorizedException('Malformed JWT.');
-    }
-
-    const [headerSegment, payloadSegment, signatureSegment] = segments;
-    if (!headerSegment || !payloadSegment || !signatureSegment) {
-      throw new UnauthorizedException('Malformed JWT.');
-    }
-
-    return {
-      header: this.parseJwtSegment(headerSegment) as JwtHeader,
-      payload: this.parseJwtSegment(payloadSegment),
-      signature: Buffer.from(signatureSegment, 'base64url'),
-      signingInput: `${headerSegment}.${payloadSegment}`,
-    };
+    return parseOAuthJwt(token);
   }
 
   private isPublicJwk(value: unknown): value is NodeJsonWebKey {
@@ -1600,19 +1617,19 @@ export class OAuthService {
       'q' in jwk ||
       'dp' in jwk ||
       'dq' in jwk ||
-      'qi' in jwk
+      'qi' in jwk || 'oth' in jwk
     ) {
       return false;
     }
 
     return (
       (jwk.kty === 'RSA' &&
-        typeof jwk.n === 'string' &&
-        typeof jwk.e === 'string') ||
+        typeof jwk.n === 'string' && /^[A-Za-z0-9_-]{342,1366}$/.test(jwk.n) &&
+        typeof jwk.e === 'string' && /^[A-Za-z0-9_-]{2,8}$/.test(jwk.e)) ||
       (jwk.kty === 'EC' &&
         jwk.crv === 'P-256' &&
-        typeof jwk.x === 'string' &&
-        typeof jwk.y === 'string')
+        typeof jwk.x === 'string' && /^[A-Za-z0-9_-]{43}$/.test(jwk.x) &&
+        typeof jwk.y === 'string' && /^[A-Za-z0-9_-]{43}$/.test(jwk.y))
     );
   }
 
@@ -1622,7 +1639,12 @@ export class OAuthService {
     signingInput: string,
     signature: Buffer,
   ) {
-    const publicKey = createPublicKey(jwk as never);
+    if (!this.isPublicJwk(jwk) || !((alg === 'RS256' && jwk.kty === 'RSA') || (alg === 'ES256' && jwk.kty === 'EC'))) return false;
+    let publicKey: KeyObject;
+    try {
+      publicKey = createPublicKey({ key: jwk as import('node:crypto').JsonWebKey, format: 'jwk' });
+      if (jwk.kty === 'RSA' && (publicKey.asymmetricKeyDetails?.modulusLength || 0) < 2048) return false;
+    } catch { return false; }
     const verifier = createVerify(alg === 'RS256' ? 'RSA-SHA256' : 'SHA256');
     verifier.update(signingInput);
     verifier.end();
@@ -1753,17 +1775,7 @@ export class OAuthService {
   }
 
   private verifyJwt(token: string, policy: JwtValidationPolicy) {
-    const segments = token.split('.');
-    if (segments.length !== 3) {
-      throw new UnauthorizedException('Malformed access token.');
-    }
-
-    const [headerSegment, payloadSegment, signatureSegment] = segments;
-    if (!headerSegment || !payloadSegment || !signatureSegment) {
-      throw new UnauthorizedException('Malformed access token.');
-    }
-
-    const header = this.parseJwtSegment(headerSegment) as JwtHeader;
+    const { header, payload, signingInput, signature } = this.parseJwt(token);
     if (
       header.typ !== 'JWT' ||
       header.alg !== 'RS256' ||
@@ -1778,15 +1790,14 @@ export class OAuthService {
     }
 
     const verifier = createVerify('RSA-SHA256');
-    verifier.update(`${headerSegment}.${payloadSegment}`);
+    verifier.update(signingInput);
     verifier.end();
 
-    const signature = Buffer.from(signatureSegment, 'base64url');
     if (!verifier.verify(signingKey.publicKey, signature)) {
       throw new UnauthorizedException('Invalid access token signature.');
     }
 
-    const claims = this.parseJwtSegment(payloadSegment) as TokenClaims;
+    const claims = payload as Partial<TokenClaims>;
     this.validateJwtClaims(claims, policy);
 
     return claims;
@@ -1804,9 +1815,9 @@ export class OAuthService {
       claims.aud !== policy.audience ||
       claims.typ !== policy.typ ||
       typeof claims.sub !== 'string' ||
-      !claims.sub ||
+      !claims.sub || claims.sub.length > 256 ||
       typeof claims.jti !== 'string' ||
-      !claims.jti ||
+      !claims.jti || claims.jti.length > 256 ||
       typeof iat !== 'number' ||
       typeof nbf !== 'number' ||
       typeof exp !== 'number' ||
@@ -1820,6 +1831,10 @@ export class OAuthService {
     if (iat > now + this.clockSkewSeconds) {
       throw new UnauthorizedException('Access token was issued in the future.');
     }
+    if (claims.auth_time !== undefined && (!Number.isSafeInteger(claims.auth_time) ||
+        claims.auth_time < 0 || claims.auth_time > iat + this.clockSkewSeconds)) {
+      throw new UnauthorizedException('Access token authentication time is invalid.');
+    }
 
     if (nbf > now + this.clockSkewSeconds) {
       throw new UnauthorizedException('Access token is not active yet.');
@@ -1829,20 +1844,20 @@ export class OAuthService {
       throw new UnauthorizedException('Access token has expired.');
     }
 
-    if (exp - iat > this.tokenTtlSeconds + this.clockSkewSeconds) {
+    if (iat <= 0 || exp <= iat || nbf > exp || exp - iat > this.tokenTtlSeconds + this.clockSkewSeconds) {
       throw new UnauthorizedException('Access token lifetime is invalid.');
     }
 
     if (
       claims.roles !== undefined &&
       (!Array.isArray(claims.roles) ||
-        !claims.roles.every(role => typeof role === 'string'))
+        claims.roles.length > 100 || !claims.roles.every(role => typeof role === 'string' && role.length <= 128))
     ) {
       throw new UnauthorizedException('Access token roles claim is invalid.');
     }
   }
 
-  private async getUserRoles(email: string) {
+  private async getUserRoles(email: string, appId?: string, authTime?: number) {
     if (!email) return [];
 
     const snapshot = await this.firebaseAdmin
@@ -1850,7 +1865,11 @@ export class OAuthService {
       .collection('users')
       .doc(email)
       .get();
-    const roles = snapshot.data()?.roles;
+    const profile = snapshot.data();
+    if (appId && profile?.apps?.[appId]?.enabled === false) throw new ForbiddenException('Application access is suspended.');
+    const revokedAfter = Math.max(Number(profile?.oauthRevokedAfter || 0), Number(appId ? profile?.apps?.[appId]?.oauthRevokedAfter || 0 : 0));
+    if (revokedAfter && (!authTime || authTime <= revokedAfter)) throw new UnauthorizedException('Sign in again to continue.');
+    const roles = profile?.roles;
     return Array.isArray(roles) ? roles.map(String) : [];
   }
 

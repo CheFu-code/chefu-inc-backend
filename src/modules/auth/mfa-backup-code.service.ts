@@ -6,6 +6,7 @@ import { hashForAudit } from '../../common/security-audit';
 import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { SecurityEventsService } from './security-events.service';
 import { TrustedDeviceService } from './trusted-device.service';
+import { openMfaCredential } from './mfa-pending-credential';
 type BackupCodeRecord = {
     hash?: unknown;
     usedAt?: unknown;
@@ -112,20 +113,18 @@ export class MfaBackupCodeService {
         mfaPendingCredential?: string;
         ip?: string;
     }) {
-        const normalizedEmail = email?.trim().toLowerCase();
-        const normalizedCode = this.normalizeBackupCode(code || '');
-        if (!normalizedEmail || !normalizedCode) {
+        const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+        const normalizedCode = typeof code === 'string' && code.length <= 64 ? this.normalizeBackupCode(code) : '';
+        if (!normalizedEmail || normalizedEmail.length > 254 || !/^CHFU[A-F0-9]{12}$/.test(normalizedCode)) {
             throw new BadRequestException('Email and backup code are required.');
         }
-        if (!mfaPendingCredential || mfaPendingCredential.length < 20) {
-            throw new BadRequestException('A recent MFA challenge is required.');
-        }
+        openMfaCredential(mfaPendingCredential, normalizedEmail, true);
         await this.enforceThrottle(`${ip || 'unknown'}:${normalizedEmail}`);
         const userRecord = await this.firebaseAdmin
             .auth()
             .getUserByEmail(normalizedEmail)
             .catch(() => null);
-        if (!userRecord) {
+        if (!userRecord || userRecord.disabled || !userRecord.emailVerified || !userRecord.multiFactor?.enrolledFactors.length) {
             throw new UnauthorizedException('Invalid recovery code.');
         }
         const userRef = this.firebaseAdmin.db().collection('users').doc(normalizedEmail);

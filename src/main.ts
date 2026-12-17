@@ -19,6 +19,7 @@ import {
 } from "./common/http-security";
 import { getTrustedProxyAddresses } from "./common/proxy-trust";
 import { configureCountryDetection } from "./common/country-detection";
+import { createAuthBodyParser, createAuthIngressMiddleware } from './common/auth-ingress';
 
 function getAllowedOrigins() {
     const configuredOrigins =
@@ -56,6 +57,10 @@ async function bootstrap() {
         process.env.TRUSTED_PROXY_IPS,
     );
     app.set('trust proxy', trustedProxyAddresses);
+    app.use(createAuthIngressMiddleware());
+    // Bound authentication payloads before the larger general-purpose parsers.
+    // Multipart profile pictures retain their existing upload handling.
+    app.use(createAuthBodyParser());
     configureCountryDetection(
         app.getHttpAdapter().getInstance(),
         process.env.COUNTRY_HEADER_PROVIDER,

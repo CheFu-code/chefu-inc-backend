@@ -38,7 +38,8 @@
     "test:recaptcha": "node --import tsx --test src/modules/auth/recaptcha.spec.ts src/modules/auth/recaptcha-http.spec.ts",
     "test:trusted-browser": "node --import tsx --test src/modules/auth/trusted-device.spec.ts src/modules/auth/trusted-device-activity.spec.ts src/modules/auth/trusted-device-service.spec.ts src/modules/auth/trusted-password.spec.ts",
     "test:upload-limits": "node --import tsx --test src/modules/cloudence/cloudence-upload-limits.spec.ts",
-    "test:play-listings": "node --import tsx --test src/modules/company-products/*.spec.ts"
+    "test:play-listings": "node --import tsx --test src/modules/company-products/*.spec.ts",
+    "test:sso-hardening": "node --import tsx --test src/common/auth-ingress.spec.ts src/modules/auth/oauth-hardening.spec.ts src/modules/auth/mfa-pending-credential.spec.ts src/modules/auth/auth-input-hardening.spec.ts src/modules/auth/account-sessions.spec.ts src/modules/auth/account-session-dedup.spec.ts src/modules/auth/trusted-device-service.spec.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",

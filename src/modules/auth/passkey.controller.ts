@@ -20,6 +20,7 @@ import {
 import { AuthGuard } from './auth.guard';
 import { AuthenticatedUser } from './authenticated-user';
 import { PasskeyService } from './passkey.service';
+import { assertRecentCredentialChange } from './recent-auth';
 
 @Controller('auth/passkey')
 export class PasskeyController {
@@ -34,6 +35,7 @@ export class PasskeyController {
         @Req() request: Request & { user?: AuthenticatedUser },
     ) {
         const user = request.user;
+        assertRecentCredentialChange(user?.authTime);
 
         if (!user?.uid || !user?.email) {
             throw new UnauthorizedException('Authenticated user missing from request.');
@@ -60,6 +62,7 @@ export class PasskeyController {
         },
     ) {
         const user = request.user;
+        assertRecentCredentialChange(user?.authTime);
 
         if (!user?.uid || !user?.email) {
             throw new UnauthorizedException('Authenticated user missing from request.');

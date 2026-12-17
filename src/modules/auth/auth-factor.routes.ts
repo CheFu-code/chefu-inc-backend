@@ -1,3 +1,5 @@
+import { authUpstreamFetch } from './auth-upstream';
+import { openMfaCredential, sealMfaCredential } from './mfa-pending-credential';
 import { BadGatewayException, BadRequestException, Body, ForbiddenException, Get, HttpCode, Patch, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -67,11 +69,11 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
             if (!enrollmentId || !/^\d{6}$/.test(verificationCode)) {
                 throw new BadRequestException('Enter the 6-digit authenticator code.');
             }
-            const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
+            const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    mfaPendingCredential: body.mfaPendingCredential,
+                    mfaPendingCredential: openMfaCredential(body.mfaPendingCredential, user.email),
                     mfaEnrollmentId: enrollmentId,
                     totpVerificationInfo: { verificationCode },
                 }),
@@ -85,10 +87,10 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
             }
         }
         else {
-            const password = String(body.password || '');
-            if (!password)
+            const password = typeof body.password === 'string' ? body.password : '';
+            if (!password || password.length > 4096)
                 throw new BadRequestException('Password is required.');
-            const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
+            const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -110,7 +112,7 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
                 if (result.mfaPendingCredential) {
                     return {
                         mfaRequired: true,
-                        mfaPendingCredential: result.mfaPendingCredential,
+                        mfaPendingCredential: sealMfaCredential(result.mfaPendingCredential, user.email),
                         mfaInfo: (result.mfaInfo || [])
                             .filter(factor => Boolean(factor.totpInfo))
                             .map(factor => ({
@@ -165,7 +167,7 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
         if (!user?.uid || !user.email)
             throw new UnauthorizedException('Authentication required.');
         const reauth = await this.getReauthenticationSession(body.reauthToken, user.uid);
-        const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:start?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
+        const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:start?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -241,7 +243,7 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
             setup.reauthTokenHash !== createHash('sha256').update(body.reauthToken || '').digest('hex')) {
             throw new BadRequestException('Authenticator setup expired. Start again.');
         }
-        const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
+        const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:finalize?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -284,7 +286,7 @@ export abstract class AuthFactorRoutes extends AuthDeletionRoutes {
             throw new BadRequestException('Authenticator factor is required.');
         }
         const reauth = await this.getReauthenticationSession(body.reauthToken, user.uid);
-        const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:withdraw?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
+        const response = await authUpstreamFetch(`https://identitytoolkit.googleapis.com/v2/accounts/mfaEnrollment:withdraw?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

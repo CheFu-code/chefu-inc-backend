@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Timestamp } from 'firebase-admin/firestore';
+import { sealMfaCredential } from './mfa-pending-credential';
 import { trustedDeviceFixture } from './trusted-device.testing';
 import { MfaBackupCodeService } from './mfa-backup-code.service';
 import { generateDeviceToken, parseDeviceToken, trustedDeviceCookieName, TRUSTED_DEVICE_TTL_MS } from './trusted-device-token';
@@ -119,7 +120,7 @@ void test('production uses a host-only Secure HttpOnly cookie; old signing keys 
   assert.equal(cookie.options.secure, true);
   assert.equal(cookie.options.domain, undefined);
   const generated = generateDeviceToken();
-  process.env.AUTH_TRUSTED_DEVICE_SECRET = 'different-test-signing-key-32-characters';
+  process.env.AUTH_SESSION_SECRET = 'different-test-signing-key-32-characters';
   assert.equal(parseDeviceToken(generated.cookie), null);
 });
 
@@ -150,6 +151,7 @@ void test('enabling stronger MFA invalidates email-based trust immediately', asy
 
 void test('account recovery revokes every trusted browser before issuing recovery authentication', async () => {
   const f = trustedDeviceFixture(); await f.register();
+  f.user.multiFactor.enrolledFactors = [{}];
   const { createHash } = await import('node:crypto');
   const code = 'CHFU-ABCDEF-123456';
   f.records.set('users/alice@example.test', { mfaBackupCodes: { codes: [{
@@ -158,7 +160,7 @@ void test('account recovery revokes every trusted browser before issuing recover
   const recovery = Object.create(MfaBackupCodeService.prototype) as any;
   Object.assign(recovery, { firebaseAdmin: f.firebase, runtimeLimits: { reserve: async () => ({ limited: false }) },
     securityEvents: { recordAccountActivity: async () => {} }, logger: { warn() {}, error() {} } });
-  const result = await recovery.consumeBackupCode({ email: f.user.email, code, mfaPendingCredential: 'existing-primary-challenge-credential' });
+  const result = await recovery.consumeBackupCode({ email: f.user.email, code, mfaPendingCredential: sealMfaCredential('existing-primary-challenge-credential', f.user.email) });
   assert.deepEqual(result, { customToken: 'custom-token' });
   assert.equal(await f.service.verify('alice', f.request), false);
 });

@@ -16,10 +16,12 @@ export class SessionSignerService {
   }
 
   verify(value?: string): SessionMeta | null {
-    if (!value) return null;
+    if (typeof value !== 'string' || value.length > 8192) return null;
 
-    const [payload, signature] = value.split('.');
-    if (!payload || !signature) return null;
+    const segments = value.split('.');
+    if (segments.length !== 2) return null;
+    const [payload, signature] = segments;
+    if (!/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]{43}$/.test(signature)) return null;
 
     const expected = this.createSignature(payload);
     const actualBuffer = Buffer.from(signature);
@@ -37,7 +39,7 @@ export class SessionSignerService {
         Buffer.from(payload, 'base64url').toString('utf8'),
       ) as Partial<SessionMeta>;
 
-      if (!this.isValidSessionMeta(meta)) return null;
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta) || !this.isValidSessionMeta(meta)) return null;
 
       return meta;
     } catch {
@@ -78,14 +80,18 @@ export class SessionSignerService {
       meta.iss === SESSION_META_ISSUER &&
       typeof meta.uid === 'string' &&
       meta.uid.length > 0 &&
+      meta.uid.length <= 128 &&
       typeof meta.email === 'string' &&
+      meta.email.length > 0 && meta.email.length <= 254 &&
       Array.isArray(meta.roles) &&
-      meta.roles.every(role => typeof role === 'string') &&
+      meta.roles.length <= 100 &&
+      meta.roles.every(role => typeof role === 'string' && role.length <= 128) &&
       typeof iat === 'number' &&
       typeof exp === 'number' &&
       Number.isInteger(iat) &&
       Number.isInteger(exp) &&
       iat <= now + 60 &&
+      iat > 0 && exp > iat &&
       exp > now &&
       exp - iat <= maxAgeSeconds
     );

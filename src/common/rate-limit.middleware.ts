@@ -3,6 +3,7 @@ import { NextFunction, Request, Response } from 'express';
 import { auditRequestContext, getClientIp } from './security-audit';
 import { RuntimeLimitService } from './runtime-limit.service';
 import { isTrustedBrowserStatusRequest, reserveTrustedBrowserRequest } from '../modules/auth/trusted-browser-limits';
+import { isAuthPath, isPublicAuthMetadata } from './auth-ingress';
 
 @Injectable()
 export class RateLimitMiddleware implements NestMiddleware {
@@ -29,6 +30,7 @@ export class RateLimitMiddleware implements NestMiddleware {
     if (
       request.method === 'OPTIONS' ||
       request.path === '/health' ||
+      (['GET', 'HEAD'].includes(request.method) && isPublicAuthMetadata(request.path)) ||
       (['GET', 'HEAD'].includes(request.method) && request.path === '/.well-known/assetlinks.json')
     ) {
       next();
@@ -42,7 +44,7 @@ export class RateLimitMiddleware implements NestMiddleware {
     const windowMs = googleAreaPath ? 60_000 : isCheckoutInitialization ? 15 * 60_000 : this.windowMs;
     const result = await this.runtimeLimits.reserve({
       collection: 'runtime_api_rate_limits',
-      key: `${getClientIp(request) || 'unknown'}:${request.method}:${googleAreaPath ? '/shopyethu/places' : isCheckoutInitialization ? '/store/checkout/initialize' : request.path}`,
+      key: `${getClientIp(request) || 'unknown'}:${request.method}:${googleAreaPath ? '/shopyethu/places' : isCheckoutInitialization ? '/store/checkout/initialize' : isAuthPath(request.path) ? '/auth-budget' : request.path}`,
       limit,
       windowMs,
     });

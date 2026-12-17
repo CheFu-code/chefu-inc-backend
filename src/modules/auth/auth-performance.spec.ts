@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+process.env.AUTH_SESSION_SECRET = 'test-only-auth-mfa-signing-secret-32-characters';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -26,7 +27,7 @@ void test('session reuse validates the cookie and returns its contact profile wi
       return decoded;
     } }) },
     resolveSessionAppId: () => 'root',
-    getUserProfile: async () => ({}),
+    getUserProfile: async () => ({ apps: {} }),
   });
   const res = response();
   const check = (cookie?: string) => controller.getSessionStatus('root', { cookies: { __session: cookie } }, res);
@@ -48,7 +49,7 @@ void test('session reuse checks current admin roles without trusting session met
   Object.assign(controller, {
     firebaseAdmin: { auth: () => ({ verifySessionCookie: async () => ({ uid: 'uid', email: 'alice@example.test', email_verified: true }) }) },
     resolveSessionAppId: (app: string) => app,
-    getUserProfile: async () => ({ roles }),
+    getUserProfile: async () => ({ roles, apps: {} }),
   });
   const req = { cookies: { __session: 'cookie', __session_meta: 'forged-admin' } };
   assert.deepEqual(await controller.getSessionStatus('admin', req, response()), { authenticated: false });
@@ -68,7 +69,7 @@ void test('OAuth authorization with a saved phone contact issues the registered 
       auth: () => ({ verifySessionCookie: async (cookie: string, checkRevoked: boolean) => {
         assert.equal(cookie, 'real-session'); assert.equal(checkRevoked, true);
         if (revoked) throw new Error('revoked');
-        return { uid: 'uid', email: 'alice@example.test', auth_time: 123 };
+        return { uid: 'uid', email: 'alice@example.test', email_verified: true, auth_time: 123 };
       } }),
       db: () => ({ collection: () => ({ doc: () => ({ get: async () => ({ data: () => ({ phone: '+27821234567' }) }), set: async (data: unknown) => { codes.push(data); } }) }) }),
     },
@@ -163,17 +164,17 @@ function sessionSetup(app = 'root') {
     ensureUserProfile: async () => { events.push('sync'); },
     consumeSignupSignInAlertSuppression: async () => false,
     isTrustedAuthDevice: async () => false,
-    getUserProfile: async () => { events.push('profile'); return { roles: ['user'], fullname: 'Alice', securityEmailsEnabled: false }; },
+    getUserProfile: async () => { events.push('profile'); return { apps: {}, roles: ['user'], fullname: 'Alice', securityEmailsEnabled: false }; },
     sessionSigner: { sign: () => 'signed-meta' },
   });
   const res = response();
   return { controller, auth, decoded, events, res, signIn: () => controller.createSession('Bearer test-id', app, request, res) };
 }
 
-void test('ordinary sessions read the profile once, after persistence and fresh token verification', async () => {
+void test('sessions check app access before persistence and load fresh metadata after synchronization', async () => {
   const state = sessionSetup();
   assert.equal((await state.signIn()).ok, true);
-  assert.deepEqual(state.events, ['verify', 'cookie', 'sync', 'profile']);
+  assert.deepEqual(state.events, ['verify', 'profile', 'cookie', 'sync', 'profile']);
   assert.equal(state.res.cookies.length, 2);
 });
 
@@ -187,7 +188,7 @@ void test('admin access still checks current roles before creating a session or 
 
 void test('valid admins retain both role checks and the final fresh metadata read', async () => {
   const state = sessionSetup('admin');
-  state.controller.getUserProfile = async () => { state.events.push('profile'); return { roles: ['admin'] }; };
+  state.controller.getUserProfile = async () => { state.events.push('profile'); return { apps: {}, roles: ['admin'] }; };
   await state.signIn();
   assert.deepEqual(state.events, ['verify', 'profile', 'cookie', 'sync', 'profile']);
 });
@@ -209,7 +210,7 @@ void test('profile synchronization commits two merge writes atomically and await
   for (const fail of [false, true]) {
     const events: string[] = [];
     const writes: any[] = [];
-    const appRef = { id: 'root', get: async () => ({ exists: false }) };
+    const appRef = { id: 'root', get: async () => ({ exists: false, data: () => undefined }) };
     const userRef = { id: 'alice@example.test', get: async () => ({ data: () => ({ createdAt: Timestamp.now(), roles: ['user'], fullname: 'Alice' }) }), collection: () => ({ doc: () => appRef }) };
     const controller: any = Object.create(AuthControllerBase.prototype);
     Object.assign(controller, {
@@ -405,7 +406,7 @@ void test('trusted-device verification overlaps only the final profile read, nev
   const pending = state.signIn();
   for (let i = 0; i < 8 && !trustStarted; i += 1) await new Promise(resolve => setImmediate(resolve));
   assert.equal(trustStarted, true);
-  assert.deepEqual(state.events, ['verify', 'cookie', 'sync', 'profile']);
+  assert.deepEqual(state.events, ['verify', 'profile', 'cookie', 'sync', 'profile']);
   assert.equal(state.res.cookies.length, 0, 'cookies must not be sent before trust is verified');
   completeTrust(false);
   await pending;
@@ -416,9 +417,9 @@ void test('password and passkey session completion returns the saved contact fro
   const state = sessionSetup();
   let reads = 0;
   state.controller.getUserProfile = async () => {
-    reads++; return { roles: ['user'], fullname: 'Alice', securityEmailsEnabled: false, phone: '+27821234567' };
+    reads++; return { apps: {}, roles: ['user'], fullname: 'Alice', securityEmailsEnabled: false, phone: '+27821234567' };
   };
   const result = await state.signIn();
   assert.equal(result.phone, '+27821234567');
-  assert.equal(reads, 1);
+  assert.equal(reads, 2, 'the existing access check and final metadata read');
 });

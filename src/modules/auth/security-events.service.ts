@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { revokeOAuthRefreshTokens } from './oauth-revocation';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import * as crypto from 'crypto';
 
@@ -52,6 +53,8 @@ type TokenRevocationSubject = {
   email?: string;
   iat?: number;
   jti?: string;
+  app?: string;
+  auth_time?: number;
 };
 
 @Injectable()
@@ -121,7 +124,12 @@ export class SecurityEventsService {
   }
 
   async publishSubjectRevocation(input: SubjectRevocationInput) {
-    const subject = input.uid || input.email?.toLowerCase();
+    if ((!input.uid || !input.email) && (input.uid || input.email)) {
+      const user = input.uid ? await this.firebaseAdmin.auth().getUser(input.uid)
+        : await this.firebaseAdmin.auth().getUserByEmail(input.email!);
+      input = { ...input, uid: user.uid, email: user.email };
+    }
+    const subject = input.uid;
     if (!subject) {
       throw new BadRequestException('uid or email is required for subject revocation');
     }
@@ -131,7 +139,8 @@ export class SecurityEventsService {
     const db = this.firebaseAdmin.db();
     const eventId = crypto.randomUUID();
 
-    await db.collection('security_subject_revocations').doc(subject).set(
+    const boundary = db.batch();
+    boundary.set(db.collection('security_subject_revocations').doc(subject),
       {
         actor: input.actor || 'system',
         email: input.email?.toLowerCase() || null,
@@ -142,6 +151,13 @@ export class SecurityEventsService {
       },
       { merge: true },
     );
+    // Atomic boundaries reuse the profile read during code exchange and the
+    // existing subject lookup during access checks. No new normal-path reads.
+    if (input.email) boundary.set(db.collection('users').doc(input.email.toLowerCase()), {
+      oauthRevokedAfter: nowSeconds,
+    }, { merge: true });
+    await boundary.commit();
+    await revokeOAuthRefreshTokens(this.firebaseAdmin, { uid: subject, reason });
 
     await db.collection('security_events').doc(eventId).set({
       createdAt: FieldValue.serverTimestamp(),
@@ -155,6 +171,17 @@ export class SecurityEventsService {
     });
 
     return { eventId, revokedAfter: nowSeconds, subject };
+  }
+
+  async revokeAppAccess(uid: string, appId: string) {
+    // Firebase uses one shared cookie for all apps. Invalidating that cookie
+    // closes the signed-metadata fast path without a new read on every request.
+    await this.firebaseAdmin.auth().revokeRefreshTokens(uid);
+    await this.firebaseAdmin.db().collection('security_subject_revocations').doc(uid).set({
+      appRevokedAfter: { [appId]: Math.floor(Date.now() / 1000) },
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await revokeOAuthRefreshTokens(this.firebaseAdmin, { uid, appId, reason: 'app_access_revoked' });
   }
 
   async assertTokenNotRevoked(token: TokenRevocationSubject) {
@@ -173,11 +200,13 @@ export class SecurityEventsService {
       return;
     }
 
-    const data = snapshot.data() as { revokedAfter?: number; reason?: string } | undefined;
-    const revokedAfter = Number(data?.revokedAfter || 0);
-    const issuedAt = Number(token.iat || 0);
+    const data = snapshot.data() as { revokedAfter?: number; reason?: string; appRevokedAfter?: Record<string, number> } | undefined;
+    const revokedAfter = Math.max(Number(data?.revokedAfter || 0), Number(token.app ? data?.appRevokedAfter?.[token.app] || 0 : 0));
+    // Rotation/delegation must not turn an old authentication into a new one.
+    // Explicit zero marks legacy refresh credentials without primary auth time.
+    const issuedAt = Number(token.auth_time ?? token.iat ?? 0);
 
-    if (revokedAfter > 0 && issuedAt > 0 && issuedAt <= revokedAfter) {
+    if (revokedAfter > 0 && issuedAt <= revokedAfter) {
       throw new UnauthorizedException(data?.reason || 'token revoked by security event');
     }
   }

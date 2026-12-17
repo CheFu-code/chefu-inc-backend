@@ -54,7 +54,7 @@ test('registration rejects privilege injection, reserved apps, unsafe origins an
     { redirectUris: ['https://new.example.test/callback#fragment'] },
     { redirectUris: ['https://new.example.test/%0aevil'] }, { allowedScopes: ['openid', 'admin'] },
     { origins: 'https://new.example.test' }, { redirectUris: [] },
-  ]) assert.throws(() => validateRegistration({ ...input, ...changes } as RegistrationInput), undefined, JSON.stringify(changes));
+  ]) assert.throws(() => validateRegistration({ ...input, ...changes } as RegistrationInput), JSON.stringify(changes));
   assert.equal(validateRegistration({ ...input, origins: [], redirectUris: ['newproduct://callback'] }).redirectUris[0], 'newproduct://callback');
   assert.throws(() => validateRegistration({ ...input, clientType: 'confidential', origins: [], redirectUris: ['newproduct://callback'] }));
   assert.equal(validateRegistration({ ...input, origins: ['http://localhost:3000'], redirectUris: ['http://localhost:3000/callback'] }).origins[0], 'http://localhost:3000');

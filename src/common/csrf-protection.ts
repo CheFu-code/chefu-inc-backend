@@ -19,7 +19,7 @@ export function isAllowedCookieMutationOrigin(
 function matchesAllowedOrigin(value: string, allowedOrigins: string[]) {
   try {
     const parsed = new URL(value);
-    if (parsed.username || parsed.password || parsed.origin === 'null') {
+    if (parsed.username || parsed.password || parsed.origin === 'null' || value !== parsed.origin) {
       return false;
     }
     return allowedOrigins.includes(parsed.origin);

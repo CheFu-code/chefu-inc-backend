@@ -1,3 +1,4 @@
+import { authUpstreamFetch } from './auth-upstream';
 import {
     BadGatewayException,
     BadRequestException,
@@ -15,6 +16,8 @@ import { createHash } from 'node:crypto';
 import isEmail from 'validator/lib/isEmail';
 import { auditRequestContext, hashForAudit } from '../../common/security-audit';
 import { AuthSignupVerifyRoutes } from './auth-signup-verify.routes';
+import { passwordCredentials } from './password-credentials';
+import { openMfaCredential, sealMfaCredential } from './mfa-pending-credential';
 import {
     buildDeviceAuthChallenge,
     hashDevicePollSecret,
@@ -68,6 +71,7 @@ export abstract class AuthOnboardingRoutes extends AuthSignupVerifyRoutes {
         @Body() body: { deviceCode?: string; userCode?: string; email?: string; password?: string },
         @Req() request: Request,
     ) {
+        const { email, password } = passwordCredentials(body);
         const deviceCode = normalizeDeviceCode(body.deviceCode);
         const userCode = normalizeDeviceCode(body.userCode);
 
@@ -104,12 +108,6 @@ export abstract class AuthOnboardingRoutes extends AuthSignupVerifyRoutes {
             throw new BadRequestException('User code does not match this device code.');
         }
 
-        const email = String(body.email || '').trim().toLowerCase();
-        const password = String(body.password || '').trim();
-        if (!email || !password) {
-            throw new BadRequestException('Email and password are required to finish device sign-in.');
-        }
-
         await this.enforceAuthRateLimit(email, request.ip || 'unknown', 3);
 
         const apiKey = process.env.FIREBASE_WEB_API_KEY || process.env.FIREBASE_API_KEY;
@@ -117,7 +115,7 @@ export abstract class AuthOnboardingRoutes extends AuthSignupVerifyRoutes {
             throw new InternalServerErrorException('Firebase web API key is not configured.');
         }
 
-        const signInRes = await fetch(
+        const signInRes = await authUpstreamFetch(
             `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
             {
                 method: 'POST',
@@ -149,11 +147,11 @@ export abstract class AuthOnboardingRoutes extends AuthSignupVerifyRoutes {
                 }
                 return {
                     mfaRequired: true,
-                    mfaPendingCredential: errorBody.mfaPendingCredential,
+                    mfaPendingCredential: sealMfaCredential(errorBody.mfaPendingCredential, email),
                     mfaInfo,
                 };
             }
-            throw new UnauthorizedException(errorBody.error?.message || 'Invalid email or password.');
+            throw new UnauthorizedException('Invalid email or password.');
         }
 
         const payload = (await signInRes.json()) as { idToken?: string; localId?: string; email?: string };
@@ -230,13 +228,13 @@ export abstract class AuthOnboardingRoutes extends AuthSignupVerifyRoutes {
             throw new BadRequestException('User code does not match this device code.');
         }
 
-        const mfaResponse = await fetch(
+        const mfaResponse = await authUpstreamFetch(
             `https://identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize?key=${encodeURIComponent(this.getFirebaseWebApiKey())}`,
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    mfaPendingCredential,
+                    mfaPendingCredential: openMfaCredential(mfaPendingCredential, email),
                     mfaEnrollmentId,
                     totpVerificationInfo: { verificationCode },
                 }),

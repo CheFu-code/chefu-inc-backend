@@ -66,6 +66,11 @@ export class AuthGuard implements CanActivate {
       if (!resolution) {
         throw new UnauthorizedException('Authentication required.');
       }
+      const expectedAccount = request.headers['x-chefu-account'];
+      if (expectedAccount !== undefined && (typeof expectedAccount !== 'string' ||
+          expectedAccount.length > 128 || expectedAccount !== resolution.user.uid)) {
+        throw new UnauthorizedException('Your account changed. Reload before continuing.');
+      }
 
       request.user = resolution.user;
 
@@ -120,6 +125,7 @@ export class AuthGuard implements CanActivate {
         user: {
           uid: decoded.uid,
           email,
+          authTime: decoded.auth_time,
           roles: await this.getUserRoles(email, request),
         },
       };
@@ -138,6 +144,7 @@ export class AuthGuard implements CanActivate {
         user: {
           uid: claims.sub,
           email,
+          authTime: claims.auth_time,
           roles: Array.isArray(claims.roles)
             ? claims.roles.map(String)
             : email
@@ -169,6 +176,7 @@ export class AuthGuard implements CanActivate {
       user: {
         uid: decoded.uid,
         email,
+        authTime: decoded.auth_time,
         roles,
       },
     };
@@ -207,7 +215,7 @@ export class AuthGuard implements CanActivate {
         : await this.getUserRoles(email);
     return {
       source: 'session_cookie',
-      user: { uid: decoded.uid, email, roles },
+      user: { uid: decoded.uid, email, roles, authTime: decoded.auth_time },
     };
   }
 

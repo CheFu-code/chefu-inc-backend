@@ -387,6 +387,8 @@ function mutationService(failRevoke = false) {
     }),
   } as unknown as FirebaseAdminService;
   const security = {
+    revokeAppAccess: async (uid: string, appId: string) =>
+      calls.push({ operation: "app-revocation", value: { uid, appId } }),
     publishSubjectRevocation: async (value: unknown) =>
       calls.push({ operation: "security-event", value }),
   } as unknown as SecurityEventsService;

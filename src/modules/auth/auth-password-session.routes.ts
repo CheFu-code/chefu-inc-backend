@@ -1,3 +1,4 @@
+import { authUpstreamFetch } from './auth-upstream';
 import { BadGatewayException,BadRequestException,Body,Headers,HttpCode,HttpException,InternalServerErrorException,Post,Req,Res,UnauthorizedException } from '@nestjs/common';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { Request,Response } from 'express';
@@ -10,6 +11,8 @@ import { trustedPasswordIdentity } from './trusted-password';
 import { TrustedDeviceService } from './trusted-device.service';
 import { requestDeviceToken } from './trusted-device-token';
 import { findPasswordBreachCount,getPasswordBreachRange } from './password-breach';
+import { passwordCredentials } from './password-credentials';
+import { openMfaCredential, sealMfaCredential } from './mfa-pending-credential';
 
 export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoutes {
     @Post('login')
@@ -27,12 +30,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
         includeCustomToken: boolean,
         browserResponse?: Response,
     ) {
-        const email = String(body.email || '').trim().toLowerCase();
-        const password = String(body.password || '').trim();
-
-        if (!email || !password) {
-            throw new BadRequestException('Email and password are required.');
-        }
+        const { email, password } = passwordCredentials(body);
 
         await this.enforceAuthRateLimit(email, request.ip || 'unknown', 3);
 
@@ -43,7 +41,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
             );
         }
 
-        const response = await fetch(
+        const response = await authUpstreamFetch(
             `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
             {
                 method: 'POST',
@@ -86,7 +84,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                         statusCode: 409,
                         message: 'Multi-factor authentication is required.',
                         mfaRequired: true,
-                        mfaPendingCredential: errorBody.mfaPendingCredential || null,
+                        mfaPendingCredential: errorBody.mfaPendingCredential ? sealMfaCredential(errorBody.mfaPendingCredential, email) : null,
                         mfaInfo: (errorBody.mfaInfo || [])
                             .filter(factor => Boolean(factor.totpInfo))
                             .map(factor => ({
@@ -99,7 +97,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                 );
             }
             throw new UnauthorizedException(
-                upstreamError || 'Invalid email or password.',
+                'Invalid email or password.',
             );
         }
 
@@ -146,7 +144,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                         statusCode: 409,
                         message: 'Multi-factor authentication is required.',
                         mfaRequired: true,
-                        mfaPendingCredential: payload?.mfaPendingCredential || null,
+                        mfaPendingCredential: payload?.mfaPendingCredential ? sealMfaCredential(payload.mfaPendingCredential, email) : null,
                         mfaInfo: (payload?.mfaInfo || [])
                             .filter(factor => Boolean(factor.totpInfo && factor.mfaEnrollmentId))
                             .map(factor => ({
@@ -217,7 +215,7 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
             const timeout = setTimeout(() => controller.abort(), 5_000);
             let response: globalThis.Response;
             try {
-                response = await fetch(
+                response = await authUpstreamFetch(
                     `https://api.pwnedpasswords.com/range/${prefix}`,
                     {
                         headers: {
@@ -324,13 +322,13 @@ export abstract class AuthPasswordSessionRoutes extends AuthSessionCreationRoute
                 'Firebase web API key is not configured.',
             );
         }
-        const mfaResponse = await fetch(
+        const mfaResponse = await authUpstreamFetch(
             `https://identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize?key=${encodeURIComponent(apiKey)}`,
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    mfaPendingCredential: pendingCredential,
+                    mfaPendingCredential: openMfaCredential(pendingCredential, email),
                     mfaEnrollmentId: enrollmentId,
                     totpVerificationInfo: { verificationCode },
                 }),
