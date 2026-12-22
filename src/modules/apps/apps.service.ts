@@ -5,11 +5,16 @@ import { FirebaseAdminService } from '../firebase-admin/firebase-admin.service';
 import { CHEFU_APPS, registeredAppOrigins, registeredOauthClients, resolveChefuAppId, resolveOauthClient } from './app-registry';
 import type { ChefuApp, ChefuAppId, ChefuRegisteredAppRecord } from './app-registry.types';
 import { validateRegistration, type RegistrationInput } from './app-validation';
+import type { Request } from 'express';
 
 type ManagedRecord = ChefuRegisteredAppRecord & { registry_version?: number; active_secret_version?: string };
 
 @Injectable()
 export class AppsService {
+  // One registry snapshot per client and HTTP request. Failures are shared too;
+  // the next request always rechecks approval. Secret-version reads stay fresh.
+  private readonly requestRecords = new WeakMap<Request, Map<string, Promise<ManagedRecord | null>>>();
+
   constructor(@Inject(FirebaseAdminService) private readonly firebaseAdmin: FirebaseAdminService) {}
 
   list(): ChefuApp[] { return CHEFU_APPS; }
@@ -22,15 +27,29 @@ export class AppsService {
     return (await this.policy(value))?.id || null;
   }
 
-  async resolveOauthClient(clientId?: string) {
+  async resolveOauthClient(clientId?: string, request?: Request) {
     if (!clientId) return null;
-    return resolveOauthClient(clientId) || this.resolveDynamicOauthClient(clientId);
+    return resolveOauthClient(clientId) || this.resolveDynamicOauthClient(clientId, request);
   }
 
-  async getAppRecord(clientId: string): Promise<ManagedRecord | null> {
+  async getAppRecord(clientId: string, request?: Request): Promise<ManagedRecord | null> {
     this.validId(clientId);
-    const snapshot = await this.firebaseAdmin.db().collection('oauth_apps').doc(clientId).get();
-    return snapshot.exists ? snapshot.data() as ManagedRecord : null;
+    const load = async () => {
+      const snapshot = await this.firebaseAdmin.db().collection('oauth_apps').doc(clientId).get();
+      return snapshot.exists ? snapshot.data() as ManagedRecord : null;
+    };
+    if (!request) return load();
+    let reads = this.requestRecords.get(request);
+    if (!reads) {
+      reads = new Map();
+      this.requestRecords.set(request, reads);
+    }
+    let pending = reads.get(clientId);
+    if (!pending) {
+      pending = load();
+      reads.set(clientId, pending);
+    }
+    return pending;
   }
 
   async listRegisteredApps() {
@@ -122,6 +141,8 @@ export class AppsService {
   }
 
   async verifyClientSecret(clientId: string, secret: string) {
+    // Keep this read fresh: a secret rotated after client resolution must not
+    // be accepted through the request-local registry snapshot.
     const app = await this.getAppRecord(clientId);
     if (app?.active_secret_version) {
       const active = await this.firebaseAdmin.db().collection('oauth_app_secrets').doc(`${clientId}:${app.active_secret_version}`).get();
@@ -131,10 +152,10 @@ export class AppsService {
     return !snapshot.empty && bcrypt.compare(secret, snapshot.docs[0].data().secret_hash);
   }
 
-  async isConfidentialClient(clientId: string) { return (await this.getAppRecord(clientId))?.client_type === 'confidential'; }
+  async isConfidentialClient(clientId: string, request?: Request) { return (await this.getAppRecord(clientId, request))?.client_type === 'confidential'; }
 
-  async resolveDynamicOauthClient(clientId: string) {
-    const record = await this.getAppRecord(clientId);
+  async resolveDynamicOauthClient(clientId: string, request?: Request) {
+    const record = await this.getAppRecord(clientId, request);
     if (!record || record.status !== 'approved' || record.registry_version !== 1 || !record.app_id) return null;
     return { id: record.client_id, appId: record.app_id, name: record.name, redirectUris: record.redirect_uris, scopes: record.allowed_scopes };
   }

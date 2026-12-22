@@ -30,7 +30,7 @@
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.migrations.json",
     "start": "node dist/main.js",
     "start:prod": "node dist/main.js",
-    "test:security": "node --import tsx --test src/common/security-audit.spec.ts src/common/csrf-protection.spec.ts src/common/http-security.spec.ts src/common/proxy-trust.spec.ts src/common/country-detection.spec.ts src/common/runtime-limit.spec.ts src/modules/auth/device-auth.spec.ts src/modules/auth/trusted-device.spec.ts src/modules/auth/trusted-device-activity.spec.ts src/modules/auth/auth-performance.spec.ts src/modules/auth/auth-security.spec.ts src/modules/auth/session-risk.spec.ts",
+    "test:security": "node --import tsx --test src/common/security-audit.spec.ts src/common/csrf-protection.spec.ts src/common/http-security.spec.ts src/common/proxy-trust.spec.ts src/common/country-detection.spec.ts src/common/runtime-limit.spec.ts src/modules/auth/device-auth.spec.ts src/modules/auth/trusted-device.spec.ts src/modules/auth/trusted-device-activity.spec.ts src/modules/auth/auth-performance.spec.ts src/modules/auth/auth-security.spec.ts src/modules/auth/session-risk.spec.ts src/common/sentry-privacy.spec.ts",
     "lint": "eslint \"src/**/*.ts\"",
     "smoke": "node scripts/smoke-routes.mjs",
     "typecheck": "tsc --noEmit",
@@ -39,7 +39,7 @@
     "test:trusted-browser": "node --import tsx --test src/modules/auth/trusted-device.spec.ts src/modules/auth/trusted-device-activity.spec.ts src/modules/auth/trusted-device-service.spec.ts src/modules/auth/trusted-password.spec.ts",
     "test:upload-limits": "node --import tsx --test src/modules/cloudence/cloudence-upload-limits.spec.ts",
     "test:play-listings": "node --import tsx --test src/modules/company-products/*.spec.ts",
-    "test:sso-hardening": "node --import tsx --test src/common/auth-ingress.spec.ts src/modules/auth/oauth-hardening.spec.ts src/modules/auth/mfa-pending-credential.spec.ts src/modules/auth/auth-input-hardening.spec.ts src/modules/auth/account-sessions.spec.ts src/modules/auth/account-session-dedup.spec.ts src/modules/auth/trusted-device-service.spec.ts"
+    "test:sso-hardening": "node --import tsx --test src/common/auth-ingress.spec.ts src/modules/auth/oauth-hardening.spec.ts src/modules/auth/mfa-pending-credential.spec.ts src/modules/auth/auth-input-hardening.spec.ts src/modules/auth/account-sessions.spec.ts src/modules/auth/account-session-dedup.spec.ts src/modules/auth/trusted-device-service.spec.ts src/modules/auth/oauth-cost.spec.ts src/modules/auth/oauth-compatibility.spec.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",

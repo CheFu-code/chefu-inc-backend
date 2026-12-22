@@ -41,4 +41,157 @@ Inspect the auth request's `Server-Timing` response header in browser developer 
 
 Compare repeated warm requests separately from the first request after idle. Hosting cold starts, region distance, Firebase and email-provider latency still affect end-to-end speed. No production latency reduction is claimed until measured after deployment.
 
-Validation: all 39 backend security tests pass; the previously run 34 LiftWise backend tests and backend build pass. Client checks pass: 14 Account SSO/trusted-browser tests, 15 LiftWise auth tests, 3 onboarding tests, both client TypeScript checks, and Account lint on changed files. No web compilation. Full backend `npm run typecheck` previously reported existing errors in Cloudence test types and a LiftWise test's Node16 dynamic import resolution.
+Current follow-up measurements and verification are recorded below.
+
+## 2026-12-22 approved SSO follow-up
+
+These changes are local until deployed. They add no service, dependency, polling,
+scheduled work, database migration, index or paid telemetry signal.
+
+- Sentry explicitly excludes HTTP bodies, cookies, headers, URL parameters,
+  database values and local variables from collection. HTTP error/breadcrumb
+  URLs also lose query strings, fragments and embedded credentials. Error and
+  stack metadata, tags and non-HTTP security/audit breadcrumbs remain available.
+  An in-memory SDK transport verifies that sanitized error delivery still works.
+  See the [Sentry collection options](https://docs.sentry.io/platforms/javascript/guides/node/configuration/options/#dataCollection).
+- Cloudence web/mobile entry URLs and backend-generated Account login redirects
+  include the existing non-secret `flow_id`. This removes Account's additional
+  flow-ID redirect. Old links still work through the unchanged middleware
+  fallback. OAuth state, nonce, PKCE, prompts and return targets are preserved.
+- Dynamic client resolution and classification share their registry read only
+  within the same HTTP request and client ID. The next request reads fresh.
+  Failed reads also fail closed for that request. Client-secret verification
+  deliberately retains a fresh active-version read, including during rotation.
+- Query authorization success/error callbacks include the issuer already
+  advertised in discovery. JARM retains its signed issuer and response shape.
+  Mobile checks a present issuer before exchanging a code, rejects duplicate
+  issuers and accepts legacy issuer-less callbacks during rolling deployment.
+  See [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html).
+- The former 1,946-line OAuth service is split into configuration, JWT, proof,
+  grant and authorization layers plus the public service and shared types.
+  Before behavior changes, all 64 method bodies were preserved. After changes,
+  only code/refresh registry calls and authorization redirect builders differ.
+  Every added or edited source file stays below 500 lines.
+
+Token signatures, signing keys, session cookies/formats, expiry, revocation,
+recent authentication, MFA, CSRF, rate limits, security activity and client
+secrets retain their existing controls. Existing sessions need no renewal.
+
+### Database operation measurements
+
+The same real grant/AppsService methods were exercised before and after using
+synthetic in-memory Firestore. Both grant types below issue a refresh token in
+the fixture. Counts include client registration and active-secret lookups;
+they exclude HTTP middleware, optional DPoP and transaction retries.
+
+| Client, for either code exchange or refresh | Before reads/writes | After reads/writes |
+| --- | --- | --- |
+| Built-in public client, including Cloudence mobile | 3 / 2 | 3 / 2 |
+| Dynamic public client | 4 / 2 | 3 / 2 |
+| Dynamic confidential client | 6 / 2 | 5 / 2 |
+
+Malformed inputs and revoked clients are still rejected before token writes.
+Tests cover a client revoked between requests, separate identities, database
+failures and a secret rotated during the same code/refresh request.
+
+Existing application counts remain unchanged: ordinary existing-user browser
+session creation without trust/saved cookies uses 6 reads/3 writes; signed-in
+authorization uses 1/1; profile-scoped userinfo uses 2/0; cookie `/auth/me` uses
+1/0. Those are application counts, not production billing measurements.
+
+Existing rate limits remain additional work. In Firestore mode, a reservation
+normally costs 1 read/1 write before retries. Password sign-in has four such
+reservations: API, reCAPTCHA, email and IP. Redis mode retains Redis operations.
+Firebase Auth RPCs are separate from application Firestore document reads.
+The deployed limiter store and infrastructure bill have not been verified.
+
+### Latency measurements and limits
+
+Before implementation, public HTTP checks observed an Account entry without
+`flow_id` returning 307 after 2,315 ms to headers, then its page after 2,050 ms.
+A prefilled-ID entry reached the page directly in 894 ms. These were single,
+ordered samples affected by connection warm-up and network variation; they do
+not establish an end-to-end speedup. The dependable improvement is one fewer
+HTTP request for updated entry paths. No production login/load test was run.
+
+Reproduce the controlled local comparison with:
+
+```sh
+node --import tsx scripts/auth-sso-benchmark.cjs 37498517e889ab3f24ef617e804b36a382795181
+```
+
+The baseline is loaded from that local Git commit. The fixture injects 10 ms
+per registry read, uses actual secret comparison and samples each case 12 times
+after a warm-up. Signing, HTTP middleware, Firebase RPCs and real contention
+are excluded. Windows timer scheduling can exceed the injected delay.
+
+| Client / grant | Before p50 / p95 ms | After p50 / p95 ms |
+| --- | --- | --- |
+| Built-in / code | 16.92 / 23.93 | 16.74 / 24.72 |
+| Built-in / refresh | 16.83 / 25.32 | 16.57 / 17.96 |
+| Dynamic public / code | 34.67 / 50.60 | 15.98 / 24.96 |
+| Dynamic public / refresh | 33.65 / 43.17 | 16.67 / 25.44 |
+| Dynamic confidential / code | 50.30 / 59.84 | 33.56 / 50.29 |
+| Dynamic confidential / refresh | 50.73 / 75.63 | 33.56 / 42.13 |
+
+These are synthetic dependency measurements, not production percentiles or an
+SLA. The built-in p95 variation shows measurement noise. Authenticated browser
+latency remains unmeasured: browser access was unavailable and the connected
+backend Sentry project reported no trace spans. Paid tracing was not enabled.
+Actual infrastructure/billing changes need deployment measurements; no extra
+service or billable database operation was introduced by these changes.
+
+### Verification and rollout
+
+Backend commands: `npm run test:security`, `npm run test:sso-hardening`,
+`npm run test:apps`, `npm run test:liftwise`, `npm run test:cloudence`,
+`npm run typecheck` and `npm run build`. The new backend regressions are included
+in the existing CI security/hardening commands. The compiled service was also
+resolved through a real Nest application context with fake dependencies and
+zero database calls, verifying inherited constructor metadata and methods.
+
+Account: `npm run test:sso`, `npm run test:trusted-browser`, `npm run check`.
+Cloudence web: typecheck, lint and
+`node --test tests/account-entry.test.cjs tests/architecture.test.cjs`.
+Cloudence mobile: typecheck, lint and
+`node --test tests/authorization.test.cjs tests/session-sign-in.test.cjs tests/app-lock-context.test.cjs tests/app-lock-policy.test.cjs`.
+Existing unrelated web/mobile lint warnings remain outside this change.
+
+Verification outcome: backend security/hardening/application-registry suites
+and the LiftWise suite passed, as did Account and the focused web/mobile suites,
+all four typechecks, backend build, and lint on changed backend files. The full
+Cloudence suite has **148 passing and 7 failing tests**. The same seven failures
+were reproduced in an isolated checkout of the unchanged baseline commit:
+missing delivery/folder and AppMilestones test dependencies, deletion/quota
+transaction fixtures, and two expired-share error-message expectations. These
+unrelated failures were not modified as part of SSO work.
+
+Deploy the backend artifact, including the new OAuth modules, before the web
+and mobile updates. Keep existing signing secrets/keys and cookie configuration.
+No global sign-out, key rotation or data migration is needed. Older clients
+continue to work, and mobile's legacy callback handling permits rolling back
+backend instances without invalidating already stored tokens.
+
+After rollout, compare existing request timings, error/429 rates and database
+usage under equivalent traffic, separating warm and cold requests. Keep the
+existing rate/replay checks enabled; do not introduce a cache across requests.
+
+### Rollback
+
+Keep backend and client release artifacts independently versioned. Roll back
+only the affected optimization; retain Sentry privacy and issuer validation.
+
+1. Entry navigation: remove the added `flow_id` from the web/mobile URL builders
+   or roll back their release. Account's original 307 fallback remains intact.
+   Backend-created login URLs can independently omit their new `flow_id`.
+2. Registry optimization: remove the optional `request` argument from the four
+   AppsService calls in `OAuthGrantsBase.exchangeCode` and
+   `OAuthGrantsBase.exchangeRefreshToken`. Calls then read fresh as before,
+   restoring baseline I/O while retaining revocation and secret verification.
+   The internal class split and issuer/privacy fixes can remain in place.
+3. Rebuild and redeploy the affected artifact, rerun the auth suites with the
+   corresponding baseline operation expectations, and check error/429 rates.
+   No database restoration, cookie deletion or user sign-out is necessary.
+
+The user's pre-existing staged mobile changes were not modified. Avoid broad
+working-tree resets or cleaning untracked files when reversing this work.
