@@ -6,7 +6,7 @@ function escapeHtml(value: string) {
     })[character]!);
 }
 
-const paragraphStyle = 'margin:14px 0 0; font-size:14px; line-height:22px; color:#667085;';
+const paragraphStyle = 'margin:14px 0 0; font-size:14px; line-height:22px; color:#737373;';
 
 export function verificationTemplateVariables(
     data: EmailVerificationData | AccountEmailVerificationData,
@@ -18,10 +18,10 @@ export function verificationTemplateVariables(
     let content: string;
 
     if (isCode) {
-        content = `<p class="label" style="margin:0 0 10px; font-size:13px; line-height:18px; font-weight:600; color:#667085;">Your verification code</p>
+        content = `<p class="label" style="margin:0 0 10px; font-size:13px; line-height:18px; font-weight:600; color:#737373;">Your verification code</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td class="code-box" align="center" style="background-color:#F5F7FA; border:1px solid #E3E6EC; border-radius:12px; padding:26px 12px;">
-<span class="code" style="display:inline-block; white-space:nowrap; margin-right:-12px; font-family:monospace; font-size:40px; line-height:48px; font-weight:700; letter-spacing:12px; color:#0B1220;">${escapeHtml(data.code)}</span>
+<td class="code-box" align="center" style="background-color:#f5f5f5; border:1px solid #e5e5e5; border-radius:12px; padding:26px 12px;">
+<span class="code" style="display:inline-block; white-space:nowrap; margin-right:-12px; font-family:monospace; font-size:40px; line-height:48px; font-weight:700; letter-spacing:12px; color:#0d0d0d;">${escapeHtml(data.code)}</span>
 </td></tr></table>
 <p class="p wrap" style="${paragraphStyle}">This code expires in ${escapeHtml(expiresIn)} and can only be used once.</p>`;
     } else {
@@ -30,8 +30,8 @@ export function verificationTemplateVariables(
             throw new Error('Email verification requires an HTTPS link.');
         }
         content = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td align="center" bgcolor="#0B1220" style="border-radius:8px;">
-<a href="${escapeHtml(url.href)}" style="display:inline-block; padding:16px 24px; border:1px solid #0B1220; border-radius:8px; font-size:16px; line-height:24px; font-weight:700; color:#FFFFFF; text-decoration:none;">Verify email address</a>
+<td class="verification-button" align="center" bgcolor="#0d0d0d" style="background-color:#0d0d0d; border-radius:8px;">
+<a class="verification-link" href="${escapeHtml(url.href)}" style="display:inline-block; padding:16px 24px; border:1px solid #0d0d0d; border-radius:8px; background-color:#0d0d0d; font-size:16px; line-height:24px; font-weight:700; color:#ffffff; text-decoration:none;">Verify email address</a>
 </td></tr></table>
 <p class="p wrap" style="${paragraphStyle}">Use this link to confirm the email address on your account. If it has expired, request another verification email in Account &rarr; Security.</p>`;
     }

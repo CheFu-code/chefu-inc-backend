@@ -56,16 +56,18 @@ void test('JARM retains its signed issuer and response shape without adding quer
   assert.equal(url.searchParams.has('code'), false);
 });
 
-void test('an unauthenticated or explicitly interactive client reaches Account without the flow-ID redirect', async () => {
+void test('unauthenticated or interactive clients reach Account without a flow ID and retain the OAuth request', async () => {
   const f = authorizationFixture();
   for (const prompt of [undefined, 'login', 'select_account']) {
     const request = f.request; request.cookies = {};
     const url = new URL((await f.service.authorize({ ...f.params, prompt }, request)).redirectTo);
     assert.equal(url.origin, 'https://myaccount.chefu.co.za');
-    assert.match(url.searchParams.get('flow_id')!, /^[a-f0-9]{32}$/);
+    assert.equal(url.pathname, '/login');
+    assert.equal(url.searchParams.has('flow_id'), false);
+    assert.equal(url.searchParams.get('prompt'), prompt ?? null);
     const nested = new URL(url.searchParams.get('returnTo')!);
-    for (const key of ['state', 'nonce', 'code_challenge', 'redirect_uri'] as const) {
-      assert.equal(nested.searchParams.get(key), f.params[key]);
+    for (const [key, value] of Object.entries(f.params)) {
+      assert.equal(nested.searchParams.get(key), value);
     }
   }
   assert.deepEqual(f.stats, { reads: 0, writes: 0 });

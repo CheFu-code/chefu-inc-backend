@@ -54,10 +54,12 @@ scheduled work, database migration, index or paid telemetry signal.
   stack metadata, tags and non-HTTP security/audit breadcrumbs remain available.
   An in-memory SDK transport verifies that sanitized error delivery still works.
   See the [Sentry collection options](https://docs.sentry.io/platforms/javascript/guides/node/configuration/options/#dataCollection).
-- Cloudence web/mobile entry URLs and backend-generated Account login redirects
-  include the existing non-secret `flow_id`. This removes Account's additional
-  flow-ID redirect. Old links still work through the unchanged middleware
-  fallback. OAuth state, nonce, PKCE, prompts and return targets are preserved.
+- Entry navigation was simplified further on 2026-12-23: Account no longer
+  requires or generates the unused `flow_id`. Cloudence web/mobile entry URLs
+  and backend-generated Account login redirects omit it, and Account's auth
+  page links stop propagating it. Incoming legacy markers are ignored without
+  another redirect. OAuth state, nonce, PKCE, prompts and return targets remain
+  intact.
 - Dynamic client resolution and classification share their registry read only
   within the same HTTP request and client ID. The next request reads fresh.
   Failed reads also fail closed for that request. Client-secret verification
@@ -111,8 +113,31 @@ Before implementation, public HTTP checks observed an Account entry without
 `flow_id` returning 307 after 2,315 ms to headers, then its page after 2,050 ms.
 A prefilled-ID entry reached the page directly in 894 ms. These were single,
 ordered samples affected by connection warm-up and network variation; they do
-not establish an end-to-end speedup. The dependable improvement is one fewer
-HTTP request for updated entry paths. No production login/load test was run.
+not establish an end-to-end speedup. Following the 2026-12-23 removal, all entry
+paths without the marker avoid that extra HTTP request, including old clients
+and bookmarks. No production login/load test was run.
+
+Local HTTP checks on 2026-12-23 confirmed the routing change against the running
+Account development server, without submitting credentials:
+
+| Entry path | Before, no marker | After, no marker | After, legacy marker |
+| --- | --- | --- | --- |
+| `/login` | 307, then page request | 200, no redirect | 200, no redirect |
+| `/register` | 307, then page request | 200, no redirect | 200, no redirect |
+| `/forgot-password` | 307, then page request | 200, no redirect | 200, no redirect |
+
+CSP and request-ID headers remain present. An external unregistered return
+target still returns 400 without redirecting. Tests also cover malformed and
+duplicate legacy markers, fresh CSP nonces and preserved OAuth return targets.
+Development compilation and concurrent checks make the individual timings
+unsuitable for latency comparisons. This removes one request for marker-less
+entries; existing marked entries already needed just one. Application database
+reads/writes are unchanged, with no new dependency or infrastructure.
+
+The removal regressions passed with 58 Account SSO tests, 64 backend hardening
+tests (including operation counts), 10 Cloudence web tests and 9 mobile tests.
+All four applications passed typechecking. These checks do not constitute a
+production sign-in latency measurement.
 
 Reproduce the controlled local comparison with:
 
@@ -172,6 +197,12 @@ No global sign-out, key rotation or data migration is needed. Older clients
 continue to work, and mobile's legacy callback handling permits rolling back
 backend instances without invalidating already stored tokens.
 
+For the 2026-12-23 navigation cleanup, deploy Account's middleware change first,
+then remove generation in the backend, web and mobile releases independently.
+Account accepts both old marked links and new unmarked links. If clients deploy
+first, the old Account middleware still works but adds its previous 307 until
+Account is updated. Existing sessions, cookies and tokens need no migration.
+
 After rollout, compare existing request timings, error/429 rates and database
 usage under equivalent traffic, separating warm and cold requests. Keep the
 existing rate/replay checks enabled; do not introduce a cache across requests.
@@ -181,9 +212,12 @@ existing rate/replay checks enabled; do not introduce a cache across requests.
 Keep backend and client release artifacts independently versioned. Roll back
 only the affected optimization; retain Sentry privacy and issuer validation.
 
-1. Entry navigation: remove the added `flow_id` from the web/mobile URL builders
-   or roll back their release. Account's original 307 fallback remains intact.
-   Backend-created login URLs can independently omit their new `flow_id`.
+1. Entry navigation: revert only the navigation cleanup in the affected artifact
+   if necessary. Restoring old Account middleware reintroduces its 307 for
+   unmarked links; authentication remains compatible. Restore client/backend
+   marker generation first if that extra request must be avoided during rollback.
+   Keeping Account's direct-entry middleware while rolling back a client is safe,
+   because legacy markers are accepted and ignored.
 2. Registry optimization: remove the optional `request` argument from the four
    AppsService calls in `OAuthGrantsBase.exchangeCode` and
    `OAuthGrantsBase.exchangeRefreshToken`. Calls then read fresh as before,

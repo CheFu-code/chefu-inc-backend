@@ -1,6 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Request } from 'express';
-import { randomBytes } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { auditRequestContext, hashForAudit } from '../../common/security-audit';
 import { ChefuOauthClient } from '../apps/app-registry';
@@ -227,8 +226,6 @@ export class OAuthAuthorizationBase extends OAuthGrantsBase {
   protected buildLoginRedirect(params: AuthorizeParams, client: ChefuOauthClient) {
     const loginUrl = new URL('/login', this.accountUrl);
     loginUrl.searchParams.set('app', client.appId);
-    // Match Account's non-secret navigation context without its extra redirect.
-    loginUrl.searchParams.set('flow_id', randomBytes(16).toString('hex'));
     if (params.prompt === 'login' || params.prompt === 'select_account') loginUrl.searchParams.set('prompt', params.prompt);
     loginUrl.searchParams.set('returnTo', `${this.issuer}/oauth/authorize?${new URLSearchParams({
       ...(params.client_id ? { client_id: params.client_id } : {}),
